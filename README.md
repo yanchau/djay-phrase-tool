@@ -149,15 +149,16 @@ Full walkthrough: [`docs/GETTING-STARTED-FOR-BEGINNERS.md`](docs/GETTING-STARTED
 
 ## Troubleshooting: stuck on a permission error, or the panel never shows real data
 
-If the app opens but the phrase counter never leaves "not calibrated," or you see a repeated permission popup, or nothing seems to happen at all when you open it — it's almost always the Accessibility permission not being properly granted yet. Here's the exact fix, one click at a time, no Terminal required:
+If the app opens but the phrase counter never leaves "not calibrated," or you see a repeated permission popup, or nothing seems to happen at all when you open it — it's almost always the Accessibility permission not being properly granted yet. This exact sequence has worked reliably every time it's been needed, one click at a time, no Terminal required:
 
-1. Open **System Settings** (Apple menu, top-left corner → System Settings).
-2. Go to **Privacy & Security → Accessibility**.
-3. Find **PhraseCounterApp** in the list. If it's there, select it and click the **−** button to remove it (even if its toggle already looks "on" — a stale entry can look enabled but not actually be granted).
-4. Launch the app again (double-click it, or `Launch PhraseCounterApp.command`, or however you normally open it).
-5. It will show an error dialog — this is expected at this point, not a bug. Click **OK** to dismiss it.
-6. Go back to **System Settings → Privacy & Security → Accessibility**. **PhraseCounterApp** should now be listed again (macOS adds it back automatically when the app tries to use Accessibility and gets refused) — turn its toggle **on**.
-7. Launch the app one more time. It should now show real data from djay Pro.
+1. **Open System Settings.** Either click the Apple menu (top-left corner) → **System Settings**, or press `Cmd + Space`, type `System Settings`, and press `Enter`.
+2. **Navigate to Accessibility.** In the sidebar on the left, click **Privacy & Security**, then scroll down the right-hand list and click **Accessibility**.
+3. **Remove the old entry.** Find **PhraseCounterApp** in the list, click it once to select it, then click the **−** (minus) button just below the list to remove it — do this even if its toggle already looks "on": a stale entry can look enabled without actually being granted.
+4. **Launch the app** — double-click `Launch PhraseCounterApp.command`, or however you normally open it.
+5. **Click OK on the alert.** An error dialog will appear ("Can't start" / "Impossible de démarrer") — this is expected at this point, not a bug. Click **OK** to dismiss it.
+6. **Go back to Accessibility** — same path as step 2: **System Settings → Privacy & Security → Accessibility**. **PhraseCounterApp** should now be listed again (macOS re-adds it automatically the moment the app tries to use Accessibility and gets refused).
+7. **Grant the permission.** Turn the toggle next to **PhraseCounterApp** **on**.
+8. **Reopen the launcher** — double-click `Launch PhraseCounterApp.command` again. It should now show real data from djay Pro.
 
 Why this happens: macOS ties Accessibility permission to the app's exact signature, and a stale or half-granted entry can get stuck in a state where toggling it on/off in place doesn't actually take effect — removing the entry and letting the app re-request it from scratch clears that out reliably.
 
