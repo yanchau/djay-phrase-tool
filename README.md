@@ -4,6 +4,8 @@ A read-only companion tool for [Algoriddim djay Pro](https://www.algoriddim.com/
 
 **Just want to install and run it? → Jump to [Setup](#setup).**
 
+> This README describes the current compact-banner version (v1.1.0+). Prefer the earlier, more visual version instead — full scrolling waveform, energy scale, tall side-by-side columns? Its own README, screenshot, and source are all preserved as-is at the [`v1.0.0` tag](https://github.com/yanchau/djay-phrase-tool/tree/v1.0.0) and the [v1.0.0 release](https://github.com/yanchau/djay-phrase-tool/releases/tag/v1.0.0).
+
 It shows, per deck, in a compact horizontal banner that sits above djay Pro without covering much of its screen: which beat/bar/phrase you're in, a countdown to the next phrase boundary (in bars, not just seconds), detected track structure (intro/groove/break/drop/outro), and countdowns to your own cue points, to a suggested mix-out point, and to the next automatically detected structural change — all without ever writing to djay's database or touching your audio files. Every number is colour-coded by what it means, and hovering any of them shows a plain-language explanation (see [Reading the panel](#reading-the-panel) below).
 
 It's built from three layers, each usable independently:
