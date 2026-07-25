@@ -4,13 +4,13 @@ A read-only companion tool for [Algoriddim djay Pro](https://www.algoriddim.com/
 
 **Just want to install and run it? → Jump to [Setup](#setup).**
 
-It shows, per deck, in real time: which beat/bar/phrase you're in, a countdown to the next phrase boundary, a live scrolling waveform, detected track structure (intro/groove/break/drop/outro), a Mixed In Key-style energy scale, and countdowns to your own cue points and to detected mix-out points — all without ever writing to djay's database or touching your audio files.
+It shows, per deck, in a compact horizontal banner that sits above djay Pro without covering much of its screen: which beat/bar/phrase you're in, a countdown to the next phrase boundary (in bars, not just seconds), detected track structure (intro/groove/break/drop/outro), and countdowns to your own cue points, to a suggested mix-out point, and to the next automatically detected structural change — all without ever writing to djay's database or touching your audio files. Every number is colour-coded by what it means, and hovering any of them shows a plain-language explanation (see [Reading the panel](#reading-the-panel) below).
 
 It's built from three layers, each usable independently:
 
 1. **Live phrase counter** — reads djay Pro's UI in real time via the macOS Accessibility API and computes phrase position from it.
 2. **Library reader** — reads djay's own analysis cache (BPM, beatgrid, cue points, waveform) directly, so the phrase counter needs zero manual calibration for any track djay has already analyzed.
-3. **Structure & energy detection** — turns djay's cached waveform data into intro/build/drop/break/outro labels and an energy curve, entirely from data djay already computed (no audio file access needed — this works on streamed Apple Music/Spotify/SoundCloud tracks too, not just local files).
+3. **Structure & energy detection** — turns djay's cached waveform data into intro/build/drop/break/outro labels and an energy curve, entirely from data djay already computed (no audio file access needed — this works on streamed Apple Music/Spotify/SoundCloud tracks too, not just local files). The panel surfaces this as compact badges and countdowns rather than a full waveform view — a full-size scrolling waveform was tried in an earlier version and dropped after community feedback that it blocked too much of djay Pro's own screen during a live set.
 
 ## Why this exists
 
@@ -20,9 +20,27 @@ Read [`docs/TECHNICAL.md`](docs/TECHNICAL.md) for the full reverse-engineering w
 
 ## Screenshot
 
-![The floating panel above djay Pro, one block per deck: phrase number, bar/beat position, a live scrolling waveform colored by frequency band, energy scale, and countdowns to the next structural change, cue point, and suggested mix-out point.](docs/images/screenshot.png)
+![The compact floating banner above djay Pro, one thin horizontal row per deck: title, artist, phrase number in violet, bar/beat position, a countdown to the next phrase boundary, a section badge (GROOVE/INTRO/BREAK/DROP/OUTRO), and a second row with cue, exit, and structural-change countdowns.](docs/images/screenshot.png)
 
 Shown in French here — the panel's own text automatically follows your Mac's system language (French or English), nothing to configure. djay Pro itself is read correctly regardless of which language *it's* set to, independently of this.
+
+A taller, earlier version of the panel (with a full scrolling waveform and energy scale, since replaced by the compact banner above) is kept for reference at [`docs/images/screenshot-v1-tall-columns.png`](docs/images/screenshot-v1-tall-columns.png).
+
+### Reading the panel
+
+Every number and badge has a **hover tooltip** explaining what it means — this table is the same information at a glance:
+
+| Colour | Element | Meaning |
+|---|---|---|
+| Violet | Big number | Current phrase number |
+| White, turns red | Phrase countdown (`↓ M17·6.0s`) | Bar + time until the next phrase boundary — red means it's imminent, act now |
+| Yellow | `▶ D1·M97 (4.6s)→D2·M1` | Press play on the paused deck in X seconds to land in phase with the other deck |
+| Cyan | Small square + countdown | Your own next cue point in djay — ground truth, not a detection |
+| Orange | `sortie Xs (Mxxx)` | Suggested mix-out point — start of the next detected break, or the melodic layer thinning out |
+| Orange | **BREAK** badge | Same concept as the exit suggestion above, shown as the current-section badge instead |
+| Gray | `→ Mxxx Xs` | Next automatically detected structural change; a trailing `?` means it's not aligned to the phrase grid (lower confidence) |
+| Gray | **GROOVE**, **INTRO**, **OUTRO** badges | Normal state, nothing to report |
+| Mint/turquoise | **DROP** badge | Detected energy peak (kick back after a break) |
 
 ## Safety
 
@@ -69,14 +87,20 @@ Requires Xcode Command Line Tools — a full Xcode install is not needed to buil
 3. Grant Accessibility permission to whatever terminal app you'll run this from (System Settings → Privacy & Security → Accessibility).
 4. Open djay Pro and load a track on at least one deck.
 5. Build and run — either:
-   - copy, paste (`Cmd+V`), and run these two lines in Terminal, one at a time (press `Enter` after each):
+   - copy, paste (`Cmd+V`), and run these lines in Terminal, one at a time (press `Enter` after each):
      ```bash
      cd PhraseCounterApp
      ```
      ```bash
-     swift run PhraseCounterApp
+     ./scripts/build-app.sh
      ```
-   - or, simpler: just double-click **`Launch PhraseCounterApp.command`** at the repo root — no copying or typing at all (first double-click may show a macOS security prompt — right-click it → Open → Open once instead, then double-click works normally after that).
+     ```bash
+     open build/PhraseCounterApp.app
+     ```
+     (`./scripts/build-app.sh` builds a proper `.app` with a fixed identity, rather than `swift run`'s bare binary — see the note below on why that matters. Re-run these same three lines any time you want to rebuild after pulling updates.)
+   - or, simpler: just double-click **`Launch PhraseCounterApp.command`** at the repo root — no copying or typing at all (first double-click may show a macOS security prompt — right-click it → Open → Open once instead, then double-click works normally after that). It runs the same build script for you.
+
+   > **Why not just `swift run PhraseCounterApp`?** It works, but it recompiles a bare binary with a *new* code signature every single time — and macOS ties the permissions you grant (Accessibility, access to djay's library data) to that signature. So every rebuild looks like a "new app" and asks you to re-grant permission again, in a loop, each time you pull an update and recompile. `scripts/build-app.sh` builds a real `.app` bundle with a fixed identity instead, so permissions you've already granted keep working across rebuilds. If you're just poking at the Swift code directly, `swift run` is still fine for a quick check — just don't expect it to remember permissions between runs.
 6. A floating panel appears, staying above djay Pro. For a track djay has already analyzed, the phrase counter starts automatically — no calibration needed. For a track djay hasn't analyzed yet (or if its automatic beatgrid is wrong), press `⌃⌥1` (deck 1) or `⌃⌥2` (deck 2) on the first kick to calibrate manually; djay Pro's own "Edit Grid" corrections are also read and take priority automatically when present.
 
 The panel is resizable (drag any edge/corner, everything in it scales together) and has a close button (×) in its top-right corner. Its text follows your Mac's system language — French if your system is set to French, English otherwise (this is about the panel's *own* text; djay Pro's UI itself can be in whatever language you already have it in, read separately — see [`docs/TECHNICAL.md`](docs/TECHNICAL.md#reading-djays-live-ui-accessibility-api)).
@@ -105,7 +129,7 @@ A prebuilt, unsigned `.app` — no Xcode Command Line Tools, no Terminal at all.
    - It only asks this once. From now on, a normal double-click opens it directly.
    - If macOS instead says the app **"is damaged and can't be opened"** (a different, unsigned-app-specific Gatekeeper quirk — moving it to the Trash is *not* actually required, despite what the dialog suggests): open Terminal (`Cmd+Space`, type `Terminal`, `Enter`), type `xattr -cr ` (with a trailing space, don't press Enter yet), drag `PhraseCounterApp.app` into the Terminal window so its path fills in, then press `Enter`. Try opening it again with right-click → Open as above.
 
-7. **Grant Accessibility permission.** The first time it actually runs, macOS will ask for permission to control your Mac's accessibility features — this is what lets the app read djay Pro's on-screen info. Either click **Open System Settings** in that prompt and turn on the toggle for **PhraseCounterApp**, or go there yourself: Apple menu (top-left corner) → System Settings → Privacy & Security → Accessibility. If you already went through this once for an earlier download of the app and it's still not working, open Accessibility settings and check whether **PhraseCounterApp** is listed twice (once per version you've downloaded) — remove the old entry with the **−** button and re-grant permission for the current one.
+7. **Grant Accessibility permission.** The first time it actually runs, macOS will ask for permission to control your Mac's accessibility features — this is what lets the app read djay Pro's on-screen info. Either click **Open System Settings** in that prompt and turn on the toggle for **PhraseCounterApp**, or go there yourself: Apple menu (top-left corner) → System Settings → Privacy & Security → Accessibility. If you already went through this once for an earlier download of the app and it's still not working, open Accessibility settings and check whether **PhraseCounterApp** is listed twice (once per version you've downloaded) — remove the old entry with the **−** button and re-grant permission for the current one. (Releases built with `scripts/build-app.sh` — see Option 1 — carry a fixed identity across versions, so this duplicate-entry issue shouldn't recur for builds published after 2026-07-24.)
 
 8. A floating panel appears above djay Pro, same as Option 1 — phrase counter, waveform, structure, energy, cue countdowns. Same calibration behavior too (`⌃⌥1`/`⌃⌥2` on the first kick for any track djay hasn't auto-analyzed yet).
 
@@ -114,6 +138,20 @@ A prebuilt, unsigned `.app` — no Xcode Command Line Tools, no Terminal at all.
 An AI assistant (Claude Code) reads this repo's README and runs the setup for you, explaining each step in plain language and asking permission before anything that changes your Mac. Requires a paid Claude plan or API credits (Claude Code isn't free), but zero coding knowledge.
 
 Full walkthrough: [`docs/GETTING-STARTED-FOR-BEGINNERS.md`](docs/GETTING-STARTED-FOR-BEGINNERS.md) — click it, it opens straight in your browser, nicely formatted, nothing to download first.
+
+## Troubleshooting: stuck on a permission error, or the panel never shows real data
+
+If the app opens but the phrase counter never leaves "not calibrated," or you see a repeated permission popup, or nothing seems to happen at all when you open it — it's almost always the Accessibility permission not being properly granted yet. Here's the exact fix, one click at a time, no Terminal required:
+
+1. Open **System Settings** (Apple menu, top-left corner → System Settings).
+2. Go to **Privacy & Security → Accessibility**.
+3. Find **PhraseCounterApp** in the list. If it's there, select it and click the **−** button to remove it (even if its toggle already looks "on" — a stale entry can look enabled but not actually be granted).
+4. Launch the app again (double-click it, or `Launch PhraseCounterApp.command`, or however you normally open it).
+5. It will show an error dialog — this is expected at this point, not a bug. Click **OK** to dismiss it.
+6. Go back to **System Settings → Privacy & Security → Accessibility**. **PhraseCounterApp** should now be listed again (macOS adds it back automatically when the app tries to use Accessibility and gets refused) — turn its toggle **on**.
+7. Launch the app one more time. It should now show real data from djay Pro.
+
+Why this happens: macOS ties Accessibility permission to the app's exact signature, and a stale or half-granted entry can get stuck in a state where toggling it on/off in place doesn't actually take effect — removing the entry and letting the app re-request it from scratch clears that out reliably.
 
 ## What's read-only vs. what's stored locally
 

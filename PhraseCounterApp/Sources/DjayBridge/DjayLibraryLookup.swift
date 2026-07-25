@@ -2,6 +2,8 @@ import Foundation
 import SQLite3
 import zlib
 
+
+
 /// Beatgrid info read directly from djay's own analysis, keyed by
 /// artist+title. Lets the phrase counter skip manual downbeat calibration
 /// for any track djay has already analyzed (background scan or manual
@@ -100,7 +102,7 @@ public struct DjayStructureInfo: Equatable {
     /// the first downbeat (`beatTimes[firstDownbeatIndex] == downbeatOffsetSeconds`).
     /// Exposed so bar numbers can be counted from real beats rather than
     /// assuming a constant tempo — see `structureInfo`'s comment on the
-    /// a real test track bar-drift bug (2026-07-20).
+    /// "Carroussel" bar-drift bug (2026-07-20).
     public let beatTimes: [Double]
     public let firstDownbeatIndex: Int
     /// Same length as `beatTimes` — `beatIndexOffset[i]` is the estimated
@@ -110,7 +112,7 @@ public struct DjayStructureInfo: Equatable {
     /// nearest whole number of beats it likely represents, instead of
     /// always counting exactly one step per array entry. Use this, not
     /// raw array indices, to count bars — see `structureInfo`'s comment on
-    /// the a real test track bar-count bug (2026-07-20).
+    /// the "Carroussel" bar-count bug (2026-07-20).
     public let beatIndexOffset: [Int]
 }
 
@@ -189,7 +191,8 @@ public final class DjayLibraryLookup {
 
     private func findCandidateUUIDs(title: String) -> [String] {
         var db: OpaquePointer?
-        guard sqlite3_open_v2(databasePath, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+        let openResult = sqlite3_open_v2(databasePath, &db, SQLITE_OPEN_READONLY, nil)
+        guard openResult == SQLITE_OK else {
             return []
         }
         defer { sqlite3_close(db) }
@@ -222,16 +225,20 @@ public final class DjayLibraryLookup {
     private func buildIndexIfNeeded() {
         guard !indexBuilt else { return }
         indexBuilt = true
-        guard let shards = try? FileManager.default.contentsOfDirectory(
-            at: metadataDir, includingPropertiesForKeys: nil
-        ) else { return }
-        for shard in shards {
-            guard let files = try? FileManager.default.contentsOfDirectory(
-                at: shard, includingPropertiesForKeys: nil
-            ) else { continue }
-            for file in files where file.pathExtension == "djayMetadata" {
-                uuidToMetadataPath[file.deletingPathExtension().lastPathComponent] = file
+        do {
+            let shards = try FileManager.default.contentsOfDirectory(
+                at: metadataDir, includingPropertiesForKeys: nil
+            )
+            for shard in shards {
+                guard let files = try? FileManager.default.contentsOfDirectory(
+                    at: shard, includingPropertiesForKeys: nil
+                ) else { continue }
+                for file in files where file.pathExtension == "djayMetadata" {
+                    uuidToMetadataPath[file.deletingPathExtension().lastPathComponent] = file
+                }
             }
+        } catch {
+            return
         }
     }
 
@@ -482,7 +489,7 @@ public final class DjayLibraryLookup {
         static let minSectionBars = 2
         /// Bar-level ("short") texture-change detection — added 2026-07-20
         /// after the 20s-window signals missed a real ~2-bar change on
-        /// a real test track (diluted away by comparing 20s-before vs 20s-after
+        /// "Carroussel" (diluted away by comparing 20s-before vs 20s-after
         /// averages). Compares each bar's mid+treble share to the average
         /// of the `barLevelWindowBars` bars just before/after it instead —
         /// short enough to resolve a change lasting only a couple of bars.
@@ -520,7 +527,7 @@ public final class DjayLibraryLookup {
         // Every detected beat, not just the first downbeat — used
         // (2026-07-20) to count bars by actual beat, not by an assumed
         // constant tempo. `deepBeat["bpm"]` is one summary number for the
-        // whole track; on a real test track the user found the bar number we
+        // whole track; on "Carroussel" the user found the bar number we
         // computed from it (`downbeat + i * 4*60/bpm`) drifting by a
         // growing, non-constant amount over the track (1 bar off at bar 17,
         // 2 at bar 31, 0 at bar 33, 6 at bar 93) — the signature of real
@@ -593,7 +600,7 @@ public final class DjayLibraryLookup {
         // because a texture change (hats/vocals entering, a filter sweep)
         // can leave total loudness almost flat while still being a real,
         // audible transition — the user found exactly this case missed on
-        // a real test track between bars 31-33 (2026-07-20).
+        // "Carroussel" between bars 31-33 (2026-07-20).
         var spectralBalance: [Double] = []
         if bandSamples.count == 3 {
             let bassMax = bandSamples[0].max() ?? 1
@@ -847,7 +854,7 @@ public final class DjayLibraryLookup {
     /// the mid+treble share of total band energy (see `structureInfo`).
     /// Needed because a real transition can leave broadband loudness nearly
     /// flat while still audibly changing texture (hats/vocals entering, a
-    /// filter sweep) — reported missed by the user on a real test track between
+    /// filter sweep) — reported missed by the user on "Carroussel" between
     /// bars 31-33. Candidates from both signals are merged by time and
     /// jointly non-max-suppressed, so a moment strong in either (or both)
     /// signals survives, but the same moment isn't reported twice. Each
@@ -958,7 +965,7 @@ public final class DjayLibraryLookup {
     }
 
     /// Refines an approximate transition time to the nearest true bar
-    /// boundary — see `structureInfo`'s comment on the a real test track
+    /// boundary — see `structureInfo`'s comment on the "Carroussel"
     /// bar-precision fix (2026-07-20) for why bar-average jumps and raw
     /// single-sample jumps both failed. Smooths the raw total-amplitude
     /// channel over half a bar (long enough to average out the
@@ -1024,7 +1031,7 @@ public final class DjayLibraryLookup {
     /// at the real first downbeat, every bar's timestamp (and therefore
     /// every section badge and the energy-per-phrase grouping, both derived
     /// from these bars) was off by `downbeat` seconds from the true
-    /// beatgrid — reported by the user as the energy level on a real test track
+    /// beatgrid — reported by the user as the energy level on "Carroussel"
     /// lagging the real kick by ~5 beats. Fixed by starting the bar loop at
     /// the sample index nearest `downbeat` and computing each bar's start
     /// from the beatgrid (`downbeat + i * barDuration`) instead of from the
