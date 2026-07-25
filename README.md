@@ -30,19 +30,23 @@ A taller, earlier version of the panel (with a full scrolling waveform and energ
 
 ### Reading the panel
 
-Every number and badge has a **hover tooltip** explaining what it means — this table is the same information at a glance:
+The panel packs a lot into a small space, so **every number and badge you see has its own hover tooltip** — move your mouse over any of them (the phrase number, the countdown, a badge, the deck title) and a small black tooltip pops up explaining exactly what that one thing means, in plain language. You don't need to memorize the table below to use the app; it's there for when you want the full picture at once, or before you've hovered anything yet.
 
-| Colour | Element | Meaning |
-|---|---|---|
-| Violet | Big number | Current phrase number |
-| White, turns red | Phrase countdown (`↓ M17·6.0s`) | Bar + time until the next phrase boundary — red means it's imminent, act now |
-| Yellow | `▶ D1·M97 (4.6s)→D2·M1` | Press play on the paused deck in X seconds to land in phase with the other deck |
-| Cyan | Small square + countdown | Your own next cue point in djay — ground truth, not a detection |
-| Orange | `sortie Xs (Mxxx)` | Suggested mix-out point — start of the next detected break, or the melodic layer thinning out |
-| Orange | **BREAK** badge | Same concept as the exit suggestion above, shown as the current-section badge instead |
-| Gray | `→ Mxxx Xs` | Next automatically detected structural change; a trailing `?` means it's not aligned to the phrase grid (lower confidence) |
-| Gray | **GROOVE**, **INTRO**, **OUTRO** badges | Normal state, nothing to report |
-| Mint/turquoise | **DROP** badge | Detected energy peak (kick back after a break) |
+Colour is the other fast read — nothing here is decorative, every colour always means the same thing everywhere in the panel:
+
+| | Colour | Element | Meaning |
+|---|---|---|---|
+| 🟣 | Violet | Big number | Current phrase number |
+| ⚪→🔴 | White, turns red | Phrase countdown (`↓ M17·6.0s`) | Bar + time until the next phrase boundary — red means it's imminent, act now |
+| 🟡 | Yellow | `▶ D1·M97 (4.6s)→D2·M1` | Press play on the paused deck in X seconds to land in phase with the other deck |
+| 🔵 | Cyan | Small square + countdown | Your own next cue point in djay — ground truth, not a detection |
+| 🟠 | Orange | `sortie Xs (Mxxx)` | Suggested mix-out point — start of the next detected break, or the melodic layer thinning out |
+| 🟠 | Orange | **BREAK** badge | Same concept as the exit suggestion above, shown as the current-section badge instead |
+| ⚪ | Gray | `→ Mxxx Xs` | Next automatically detected structural change; a trailing `?` means it's not aligned to the phrase grid (lower confidence) |
+| ⚪ | Gray | **GROOVE**, **INTRO**, **OUTRO** badges | Normal state, nothing to report |
+| 🟢 | Mint/turquoise | **DROP** badge | Detected energy peak (kick back after a break) |
+
+(The emoji above are a stand-in for a quick visual match at a glance — the app's own colours are more muted/desaturated than the raw emoji, matching a dark HUD rather than a traffic light. See the [screenshot](#screenshot) above for the real thing.)
 
 ## Safety
 
