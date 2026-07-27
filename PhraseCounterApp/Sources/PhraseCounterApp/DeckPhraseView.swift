@@ -1,6 +1,17 @@
 import SwiftUI
 import DjayBridge
 
+/// 2026-07-27: the suggested-exit and auto-detected-change secondary items
+/// were dropped from this view, and ContentView.swift/main.swift moved
+/// from one shared panel to one independent NSPanel per deck, positioned
+/// above that deck in djay Pro — a direct answer to Jay_Dizzle's forum
+/// #18 feedback ("only interested in the beats/bars to next cue point and
+/// the phrase... separate window per deck"). Published as its own new
+/// release (not overwriting the previous combined-banner one) — same
+/// preserve-both approach as v1.0.0/v1.1.0: the older release's README
+/// and tag stay exactly as they were, with a note+link added pointing
+/// forward, and this one links back.
+///
 /// Compact horizontal banner strip for one deck — replaced the tall
 /// vertical block (2026-07-24) after three separate people on the
 /// Algoriddim community thread reported the previous layout "blocks a lot
@@ -63,9 +74,7 @@ struct DeckPhraseView: View {
     let calibrationSource: String?
     let structureInfo: DjayStructureInfo?
     let currentSection: StructureBar.Section?
-    let upcomingTransition: AppState.UpcomingTransition?
     let upcomingCue: AppState.UpcomingCue?
-    let upcomingExit: AppState.UpcomingCue?
     let nextPhraseBar: Int?
     let elapsed: Double?
     let pressPlayIn: AppState.PressPlayHint?
@@ -185,7 +194,7 @@ struct DeckPhraseView: View {
     /// numbers — used to skip the divider/secondary cluster entirely
     /// rather than reserve empty space.
     private var hasSecondaryContent: Bool {
-        pressPlayIn != nil || upcomingCue != nil || upcomingExit != nil || upcomingTransition != nil
+        pressPlayIn != nil || upcomingCue != nil
     }
 
     var body: some View {
@@ -427,32 +436,35 @@ struct DeckPhraseView: View {
     /// One item in the secondary cluster — kept as an enum (rather than
     /// composing `Optional` views ad hoc) so `ViewThatFits` variants below
     /// can be expressed as plain sets, easy to read as a priority order.
+    ///
+    /// `.exit`/`.transition` (suggested mix-out point, auto-detected
+    /// structural change) removed 2026-07-27 — Algoriddim forum thread
+    /// #18, Jay_Dizzle after real-condition use: "I'm only interested in
+    /// the beats/bars to next cue point and the phrase" — kept as their
+    /// own separate variant rather than replacing v1.1.0 in place (see
+    /// this file's own AppState/README/forum notes on that decision).
     private enum SecondaryItem: Hashable {
-        case pressPlay, cue, exit, transition
+        case pressPlay, cue
     }
 
     /// Only the items that actually have data for THIS deck right now, in
     /// descending priority order — the DJ's own cue point (ground truth)
     /// first, then the press-play sync hint (only present when this deck
-    /// is paused, but directly actionable when it is), then the suggested
-    /// exit, then the auto-detected transition (lowest confidence, often
-    /// carries a "?"). `ViewThatFits` in `body` tries decreasing-length
-    /// PREFIXES of this exact list.
+    /// is paused, but directly actionable when it is). `ViewThatFits` in
+    /// `body` tries decreasing-length PREFIXES of this exact list.
     ///
     /// Building variants this way (2026-07-25), instead of a fixed list of
     /// static item-sets, fixes a real bug: a static set like `[.cue,
-    /// .exit]` renders `EmptyView()` whenever THIS deck has neither cue nor
-    /// exit data, and `ViewThatFits` picks the first variant that FITS —
-    /// an empty view always fits — so it would stop there and silently
-    /// hide a later variant that had real content (e.g. a transition).
-    /// Prefixes of the actually-available list can only be empty at the
-    /// very end, once everything has already been offered.
+    /// .pressPlay]` renders `EmptyView()` whenever THIS deck has neither —
+    /// and `ViewThatFits` picks the first variant that FITS — an empty
+    /// view always fits — so it would stop there and silently hide a
+    /// later variant that had real content. Prefixes of the
+    /// actually-available list can only be empty at the very end, once
+    /// everything has already been offered.
     private var availableSecondaryItems: [SecondaryItem] {
         var items: [SecondaryItem] = []
         if upcomingCue != nil { items.append(.cue) }
         if pressPlayIn != nil { items.append(.pressPlay) }
-        if upcomingExit != nil { items.append(.exit) }
-        if upcomingTransition != nil { items.append(.transition) }
         return items
     }
 
@@ -467,8 +479,6 @@ struct DeckPhraseView: View {
         HStack(spacing: s(Tokens.Space.sm)) {
             if let pressPlayIn { pressPlayView(pressPlayIn) }
             if let upcomingCue { cueView(upcomingCue) }
-            if let upcomingExit { exitView(upcomingExit) }
-            if let upcomingTransition { transitionView(upcomingTransition) }
         }
         .font(f(Tokens.TypeSize.micro))
         .lineLimit(1)
@@ -488,8 +498,6 @@ struct DeckPhraseView: View {
     private func secondaryBlock(items: Set<SecondaryItem>, showDivider: Bool = true) -> some View {
         let hasAny = (items.contains(.pressPlay) && pressPlayIn != nil)
             || (items.contains(.cue) && upcomingCue != nil)
-            || (items.contains(.exit) && upcomingExit != nil)
-            || (items.contains(.transition) && upcomingTransition != nil)
         if !hasAny {
             EmptyView()
         } else {
@@ -503,12 +511,6 @@ struct DeckPhraseView: View {
                     }
                     if items.contains(.cue), let upcomingCue {
                         cueView(upcomingCue)
-                    }
-                    if items.contains(.exit), let upcomingExit {
-                        exitView(upcomingExit)
-                    }
-                    if items.contains(.transition), let upcomingTransition {
-                        transitionView(upcomingTransition)
                     }
                 }
                 .font(f(Tokens.TypeSize.micro))
@@ -525,6 +527,17 @@ struct DeckPhraseView: View {
             "▶ D\(hint.playingDeckNumber)·M\(playingBar) (\(fixedSeconds(hint.secondsUntil)))→D\(deckNumber)·M\(pausedBar)",
             "▶ D\(hint.playingDeckNumber)·b\(playingBar) (\(fixedSeconds(hint.secondsUntil)))→D\(deckNumber)·b\(pausedBar)"
         ))
+            // Bigger than the other secondary items (2026-07-27 request:
+            // "augmenter la taille de la police du calage jaune") — set
+            // directly on this Text rather than on the shared HStack
+            // (fullSecondaryContent/secondaryBlock), which would also
+            // have grown the cue countdown next to it. A closer `.font`
+            // wins over the ancestor's, so only this one item grows.
+            // `.fixedSize`/`ViewThatFits` upstream still measure this
+            // honestly at its real (now bigger) width, so it still
+            // degrades to the item-dropping/2-line fallback rather than
+            // silently overflowing if a given window is too narrow for it.
+            .font(f(Tokens.TypeSize.caption, weight: .semibold))
             .monospacedDigit()
             .foregroundStyle(Tokens.pressPlay)
             .hoverTip(L.t(
@@ -542,6 +555,11 @@ struct DeckPhraseView: View {
             Text("\(fixedSeconds(cue.secondsUntil))\(barSuffix)\(beatsSuffix(cue.secondsUntil))")
                 .monospacedDigit()
         }
+        // Bigger than the shared `.micro` secondary-row size, same
+        // treatment as `pressPlayView` (2026-07-28 request) — the DJ's own
+        // cue point is ground truth, worth reading at a glance like the
+        // sync hint next to it.
+        .font(f(Tokens.TypeSize.caption, weight: .semibold))
         .foregroundStyle(Tokens.cue)
         .hoverTip(L.t(
             "Cue point suivant",
@@ -549,26 +567,4 @@ struct DeckPhraseView: View {
         ), scale: scale)
     }
 
-    private func exitView(_ exit: AppState.UpcomingCue) -> some View {
-        let barSuffix = exit.barNumber.map { " (M\($0))" } ?? ""
-        return Text(L.t("sortie \(fixedSeconds(exit.secondsUntil))\(barSuffix)", "exit \(fixedSeconds(exit.secondsUntil))\(barSuffix)"))
-            .monospacedDigit()
-            .foregroundStyle(Tokens.breakOrExit)
-            .hoverTip(L.t(
-                "Sortie suggérée — prochain break détecté",
-                "Suggested exit — next detected break"
-            ), scale: scale)
-    }
-
-    private func transitionView(_ transition: AppState.UpcomingTransition) -> some View {
-        let barPart = transition.barNumber.map { "M\($0) " } ?? ""
-        let alignedSuffix = transition.isPhraseAligned ? "" : "?"
-        return Text("→ \(barPart)\(fixedSeconds(transition.secondsUntil))\(alignedSuffix)")
-            .monospacedDigit()
-            .foregroundStyle(Tokens.textSecondary)
-            .hoverTip(L.t(
-                "Prochain changement (Auto-détect)\(transition.isPhraseAligned ? "" : " — hors grille (confiance moindre)")",
-                "Next change (Auto-detect)\(transition.isPhraseAligned ? "" : " — off-grid (lower confidence)")"
-            ), scale: scale)
-    }
 }

@@ -4,9 +4,11 @@ A read-only companion tool for [Algoriddim djay Pro](https://www.algoriddim.com/
 
 **Just want to install and run it? → Jump to [Setup](#setup).**
 
-> This README describes the current compact-banner version (v1.1.0+). Prefer the earlier, more visual version instead — full scrolling waveform, energy scale, tall side-by-side columns? Its own README, screenshot, and source are all preserved as-is at the [`v1.0.0` tag](https://github.com/yanchau/djay-phrase-tool/tree/v1.0.0) and the [v1.0.0 release](https://github.com/yanchau/djay-phrase-tool/releases/tag/v1.0.0).
+> This README describes the current independent-panel version (v1.2.0+) — one small floating panel per deck, auto-positioned above that deck in djay Pro, each freely movable and resizable on its own. Prefer an earlier version instead?
+> - **v1.1.0** — a single combined banner (both decks stacked in one panel), also includes a suggested mix-out point and an auto-detected-change countdown that v1.2.0 dropped. Preserved as-is at the [`v1.1.0` tag](https://github.com/yanchau/djay-phrase-tool/tree/v1.1.0) and the [v1.1.0 release](https://github.com/yanchau/djay-phrase-tool/releases/tag/v1.1.0).
+> - **v1.0.0** — the original, more visual version: full scrolling waveform, energy scale, tall side-by-side columns. Preserved as-is at the [`v1.0.0` tag](https://github.com/yanchau/djay-phrase-tool/tree/v1.0.0) and the [v1.0.0 release](https://github.com/yanchau/djay-phrase-tool/releases/tag/v1.0.0).
 
-It shows, per deck, in a compact horizontal banner that sits above djay Pro without covering much of its screen: which beat/bar/phrase you're in, a countdown to the next phrase boundary (in bars, not just seconds), detected track structure (intro/groove/break/drop/outro), and countdowns to your own cue points, to a suggested mix-out point, and to the next automatically detected structural change — all without ever writing to djay's database or touching your audio files. Every number is colour-coded by what it means, and hovering any of them shows a plain-language explanation (see [Reading the panel](#reading-the-panel) below).
+It shows, per deck, in its own small floating panel positioned above that deck in djay Pro (freely movable and resizable, independently of the other deck's panel): which beat/bar/phrase you're in, a countdown to the next phrase boundary (in bars, not just seconds), detected track structure (intro/groove/break/drop/outro), and a countdown to your own next cue point — all without ever writing to djay's database or touching your audio files. Every number is colour-coded by what it means, and hovering any of them shows a plain-language explanation (see [Reading the panel](#reading-the-panel) below).
 
 It's built from three layers, each usable independently:
 
@@ -21,6 +23,8 @@ djay Pro doesn't expose a phrase/structure view anywhere in its UI, on any platf
 Read [`docs/TECHNICAL.md`](docs/TECHNICAL.md) for the full reverse-engineering writeup: the binary formats, the extraction techniques, what's confirmed vs. still a hypothesis, and what didn't work.
 
 ## Screenshot
+
+> Screenshot below is from the previous **combined-banner** layout (v1.1.0, both decks in one panel) — an updated screenshot of the new independent-per-deck panels (v1.2.0) is coming soon. The description in [Reading the panel](#reading-the-panel) already reflects v1.2.0 (no exit/structural-change countdowns), so it won't match this image exactly until it's replaced.
 
 ![The compact floating banner above djay Pro, one thin horizontal row per deck: title, artist, phrase number in violet, bar/beat position, a countdown to the next phrase boundary, a section badge (GROOVE/INTRO/BREAK/DROP/OUTRO), and a second row with cue, exit, and structural-change countdowns.](docs/images/screenshot.png)
 
@@ -40,9 +44,7 @@ Colour is the other fast read — nothing here is decorative, every colour alway
 | ⚪→🔴 | White, turns red | Phrase countdown (`↓ M17·6.0s`) | Bar + time until the next phrase boundary — red means it's imminent, act now |
 | 🟡 | Yellow | `▶ D1·M97 (4.6s)→D2·M1` | Press play on the paused deck in X seconds to land in phase with the other deck |
 | 🔵 | Cyan | Small square + countdown | Your own next cue point in djay — ground truth, not a detection |
-| 🟠 | Orange | `sortie Xs (Mxxx)` | Suggested mix-out point — start of the next detected break, or the melodic layer thinning out |
-| 🟠 | Orange | **BREAK** badge | Same concept as the exit suggestion above, shown as the current-section badge instead |
-| ⚪ | Gray | `→ Mxxx Xs` | Next automatically detected structural change; a trailing `?` means it's not aligned to the phrase grid (lower confidence) |
+| 🟠 | Orange | **BREAK** badge | Kick has dropped out |
 | ⚪ | Gray | **GROOVE**, **INTRO**, **OUTRO** badges | Normal state, nothing to report |
 | 🟢 | Mint/turquoise | **DROP** badge | Detected energy peak (kick back after a break) |
 
@@ -109,9 +111,9 @@ Requires Xcode Command Line Tools — a full Xcode install is not needed to buil
    > **Why not just `swift run PhraseCounterApp`?** It works, but it recompiles a bare binary with a *new* code signature every single time — and macOS ties the permissions you grant (Accessibility, access to djay's library data) to that signature. So every rebuild looks like a "new app" and asks you to re-grant permission again, in a loop, each time you pull an update and recompile. `scripts/build-app.sh` builds a real `.app` bundle with a fixed identity instead, so permissions you've already granted keep working across rebuilds. If you're just poking at the Swift code directly, `swift run` is still fine for a quick check — just don't expect it to remember permissions between runs.
    >
    > **"Signed" vs. "signed by Apple"** — two different things, easy to mix up: `scripts/build-app.sh` *does* sign the app (an **ad-hoc** signature, `codesign --sign -`, with a fixed identifier) — that's what gives it a stable identity so macOS remembers your permissions across rebuilds. What it does *not* have is a paid **Apple Developer ID** signature or notarization, which is what actually satisfies Gatekeeper — there's no such certificate behind this project. So you'll still see the "unidentified developer" warning on first launch (Option 2 below walks through it) even though the app is, in the narrower sense, signed. If you still hit permission trouble after that first approval, see [Troubleshooting](#troubleshooting-stuck-on-a-permission-error-or-the-panel-never-shows-real-data) below.
-6. A floating panel appears, staying above djay Pro. For a track djay has already analyzed, the phrase counter starts automatically — no calibration needed. For a track djay hasn't analyzed yet (or if its automatic beatgrid is wrong), press `⌃⌥1` (deck 1) or `⌃⌥2` (deck 2) on the first kick to calibrate manually; djay Pro's own "Edit Grid" corrections are also read and take priority automatically when present.
+6. Two floating panels appear, one auto-positioned above each deck in djay Pro. For a track djay has already analyzed, the phrase counter starts automatically — no calibration needed. For a track djay hasn't analyzed yet (or if its automatic beatgrid is wrong), press `⌃⌥1` (deck 1) or `⌃⌥2` (deck 2) on the first kick to calibrate manually; djay Pro's own "Edit Grid" corrections are also read and take priority automatically when present.
 
-The panel is resizable (drag any edge/corner, everything in it scales together) and has a close button (×) in its top-right corner. Its text follows your Mac's system language — French if your system is set to French, English otherwise (this is about the panel's *own* text; djay Pro's UI itself can be in whatever language you already have it in, read separately — see [`docs/TECHNICAL.md`](docs/TECHNICAL.md#reading-djays-live-ui-accessibility-api)).
+Each panel is independently resizable (drag any edge/corner, everything in it scales together) and freely movable (drag anywhere on its background) — the auto-positioning above each deck is a best-effort starting point, not a lock; move either one wherever you'd rather have it, it stays there until you quit. Each panel has a close button (×) in its top-left corner — closing either one quits the whole app (it's one process driving both panels, not two separate programs). Panel text follows your Mac's system language — French if your system is set to French, English otherwise (this is about the panel's *own* text; djay Pro's UI itself can be in whatever language you already have it in, read separately — see [`docs/TECHNICAL.md`](docs/TECHNICAL.md#reading-djays-live-ui-accessibility-api)).
 
 ### Option 2: Prebuilt app (no compiling)
 
@@ -139,7 +141,7 @@ A prebuilt `.app` — no Xcode Command Line Tools, no Terminal at all. It carrie
 
 7. **Grant Accessibility permission.** The first time it actually runs, macOS will ask for permission to control your Mac's accessibility features — this is what lets the app read djay Pro's on-screen info. Either click **Open System Settings** in that prompt and turn on the toggle for **PhraseCounterApp**, or go there yourself: Apple menu (top-left corner) → System Settings → Privacy & Security → Accessibility. If you already went through this once for an earlier download of the app and it's still not working — a duplicate entry from an older version, a stuck toggle, the panel staying on "not calibrated" — don't guess, follow the exact fix in **[Troubleshooting](#troubleshooting-stuck-on-a-permission-error-or-the-panel-never-shows-real-data)** below, it walks through removing the stale entry and re-granting cleanly.
 
-8. A floating panel appears above djay Pro, same as Option 1 — phrase counter, bar/beat/phrase position, structure badges, and cue/exit/change countdowns. Same calibration behavior too (`⌃⌥1`/`⌃⌥2` on the first kick for any track djay hasn't auto-analyzed yet).
+8. Two floating panels appear, one above each deck in djay Pro, same as Option 1 — phrase counter, bar/beat/phrase position, structure badge, and cue countdown. Same calibration behavior too (`⌃⌥1`/`⌃⌥2` on the first kick for any track djay hasn't auto-analyzed yet).
 
 ### Option 3: Claude Code (no Terminal experience needed)
 
@@ -168,6 +170,7 @@ The *only* thing this tool ever writes is your own manual calibrations (if you u
 
 ## Known limitations
 
+- The auto-positioning that places each panel above its own deck at launch is a best-effort read of djay's own on-screen layout, not a guarantee — it can land a little off (particularly right after djay's own window is resized or moved), and it only runs once, at launch. Drag either panel to wherever you'd rather have it; it won't reposition itself again on its own.
 - djay's Accessibility tree is view-dependent — some fields (elapsed/remaining time in particular) briefly become unavailable when djay's own UI changes panels (e.g. expanding the library browser). The app caches the last known value to ride out most of these, but loading a *brand new* track while the library panel is already expanded has no prior value to fall back on, and the panel can get stuck on "not calibrated" for that deck. Fix: collapse and re-expand the library panel. If the app was actually *launched* while the library was already expanded (rather than expanded afterward), one collapse/re-expand doesn't always clear it on the first try — repeat it a couple more times if the counter is still stuck after the first attempt.
 - djay only exposes BPM to one decimal place in its UI, which limits the precision of anything derived from the *live* BPM reading over long time spans (this is why a "continuous phase offset between two synced decks" feature was tried and removed — it would have shown drift that doesn't actually exist in djay's own audio engine, which stays phase-locked internally at full precision).
 - The automatic structure/transition detection (break/drop/intro/outro boundaries) is a heuristic over djay's own *cached, low-resolution* waveform (~2–11 samples/second, not the real audio) — validated to high precision on some tracks, with real false positives/negatives on others. Your own cue points (read directly, ground truth) are shown alongside it, not as a replacement.

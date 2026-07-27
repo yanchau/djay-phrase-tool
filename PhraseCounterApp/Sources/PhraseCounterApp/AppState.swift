@@ -35,12 +35,17 @@ final class AppState: ObservableObject {
     @Published var deck1CalibrationSource: String?
     @Published var deck2CalibrationSource: String?
 
-    /// The content's true intrinsic height, as measured by `ContentView`'s
-    /// `ContentHeightKey` (2026-07-25) — read by `main.swift` to grow the
-    /// actual `NSPanel` when a deck wraps onto a second line and needs more
-    /// room than the window currently has. See `ContentView`'s header
-    /// comment for why this exists instead of relying on scrolling alone.
-    @Published var desiredContentHeight: Double?
+    /// Each deck's own true intrinsic content height, as measured by
+    /// `ContentView`'s `ContentHeightKey` (2026-07-25) — read by
+    /// `main.swift` to grow that deck's actual `NSPanel` when it wraps
+    /// onto a second line and needs more room than the window currently
+    /// has. See `ContentView`'s header comment for why this exists instead
+    /// of relying on scrolling alone. Split into one value per deck
+    /// 2026-07-27 alongside the move to one independent panel per deck —
+    /// each panel now only needs to grow for its OWN content, not the
+    /// combined height of both decks.
+    @Published var desiredContentHeight1: Double?
+    @Published var desiredContentHeight2: Double?
 
     /// Volet 3: structure analysis from djay's cached waveform (see
     /// DjayBridge/DjayLibraryLookup.swift). Independent of downbeat
@@ -50,23 +55,12 @@ final class AppState: ObservableObject {
     @Published var deck2StructureInfo: DjayStructureInfo?
     @Published var deck1CurrentSection: StructureBar.Section?
     @Published var deck2CurrentSection: StructureBar.Section?
-    @Published var deck1UpcomingTransition: UpcomingTransition?
-    @Published var deck2UpcomingTransition: UpcomingTransition?
-    /// The DJ's own cue points (ground truth, unlike the auto-detected
-    /// `UpcomingTransition` above — added alongside it, not instead of it,
-    /// 2026-07-20) and the countdown/bar-number to the next one.
+    /// The DJ's own cue points (ground truth) and the countdown/bar-number
+    /// to the next one.
     @Published var deck1CuePoints: [Double] = []
     @Published var deck2CuePoints: [Double] = []
     @Published var deck1UpcomingCue: UpcomingCue?
     @Published var deck2UpcomingCue: UpcomingCue?
-    /// Suggested mix-out point: the start of the next detected break
-    /// (`StructureBar.Section.breakSection`) — answers a real forum
-    /// request (Algoriddim community, "Automix AI break point recognition
-    /// for mix out points", 2026-07-20: a DJ asking why djay finds natural
-    /// mix-IN points but not mix-OUT ones) directly with the break/drop
-    /// detector already built and validated for Volet 3.
-    @Published var deck1UpcomingExit: UpcomingCue?
-    @Published var deck2UpcomingExit: UpcomingCue?
 
     struct UpcomingCue {
         let secondsUntil: Double
@@ -75,12 +69,6 @@ final class AppState: ObservableObject {
     /// Current phrase's energy level, 1-10 (Mixed In Key-style scale).
     @Published var deck1EnergyLevel: Int?
     @Published var deck2EnergyLevel: Int?
-
-    struct UpcomingTransition {
-        let secondsUntil: Double
-        let isPhraseAligned: Bool
-        let barNumber: Int?
-    }
 
     /// Shown on a PAUSED deck: seconds until the OTHER (playing) deck's
     /// next phrase boundary — press play on this deck now-plus-that-long
@@ -351,14 +339,12 @@ final class AppState: ObservableObject {
         deck2Position = position(elapsed: elapsed2, info: deck2Info, clock: phraseClock2, fallback: lastKnownTempo2)
         deck1NextPhraseBar = nextPhraseBar(elapsed: elapsed1, position: deck1Position, info: deck1StructureInfo)
         deck2NextPhraseBar = nextPhraseBar(elapsed: elapsed2, position: deck2Position, info: deck2StructureInfo)
-        (deck1CurrentSection, deck1UpcomingTransition) = structureStatus(elapsed: elapsed1, info: deck1StructureInfo)
-        (deck2CurrentSection, deck2UpcomingTransition) = structureStatus(elapsed: elapsed2, info: deck2StructureInfo)
+        deck1CurrentSection = currentSection(elapsed: elapsed1, info: deck1StructureInfo)
+        deck2CurrentSection = currentSection(elapsed: elapsed2, info: deck2StructureInfo)
         deck1EnergyLevel = currentEnergy(elapsed: elapsed1, info: deck1StructureInfo)
         deck2EnergyLevel = currentEnergy(elapsed: elapsed2, info: deck2StructureInfo)
         deck1UpcomingCue = upcomingCue(elapsed: elapsed1, cues: deck1CuePoints, info: deck1StructureInfo)
         deck2UpcomingCue = upcomingCue(elapsed: elapsed2, cues: deck2CuePoints, info: deck2StructureInfo)
-        deck1UpcomingExit = upcomingExit(elapsed: elapsed1, info: deck1StructureInfo)
-        deck2UpcomingExit = upcomingExit(elapsed: elapsed2, info: deck2StructureInfo)
 
         deck1PressPlayIn = pressPlayHint(paused: 1, playing: 2)
         deck2PressPlayIn = pressPlayHint(paused: 2, playing: 1)
@@ -399,22 +385,12 @@ final class AppState: ObservableObject {
         return PressPlayHint(secondsUntil: secondsUntil, barNumber: bar, playingDeckNumber: playing, pausedBarNumber: pausedBar)
     }
 
-    private func structureStatus(
-        elapsed: Double?, info: DjayStructureInfo?
-    ) -> (StructureBar.Section?, UpcomingTransition?) {
-        guard let elapsed, let info else { return (nil, nil) }
-        let currentSection = info.bars.last(where: { $0.startTime <= elapsed })?.section
-        let next = info.transitions
-            .filter { $0.time > elapsed }
-            .min(by: { $0.time < $1.time })
-        let upcoming = next.map {
-            UpcomingTransition(
-                secondsUntil: $0.time - elapsed,
-                isPhraseAligned: $0.isPhraseAligned,
-                barNumber: barNumber(at: $0.time, info: info)
-            )
-        }
-        return (currentSection, upcoming)
+    /// Just the section badge (INTRO/GROOVE/BREAK/DROP/OUTRO) — the
+    /// auto-detected-transition countdown this used to also compute was
+    /// removed 2026-07-27 (forum #18 feedback), the badge itself wasn't.
+    private func currentSection(elapsed: Double?, info: DjayStructureInfo?) -> StructureBar.Section? {
+        guard let elapsed, let info else { return nil }
+        return info.bars.last(where: { $0.startTime <= elapsed })?.section
     }
 
     /// 1-indexed bar (mesure) number containing `time`, computed straight
@@ -486,115 +462,6 @@ final class AppState: ObservableObject {
         return UpcomingCue(secondsUntil: next - elapsed, barNumber: bar)
     }
 
-    /// Two kinds of suggested mix-out point — the forum request this
-    /// answers (`deck1UpcomingExit`'s comment) literally asks for "Break
-    /// 1, Break 2…", but the user (an actual working DJ) pointed out real
-    /// DJ practice also treats a track's OUTRO as a valid, often
-    /// purpose-built exit — our detector wasn't suggesting those at all
-    /// until 2026-07-20:
-    ///  1. Start of each SUBSTANTIAL run of consecutive `.breakSection`
-    ///     bars — the moment the kick drops out. Requires at least
-    ///     `minExitRunBars` (stricter than `StructureConstants`'s own
-    ///     `minSectionBars` used elsewhere for badge/timeline labeling) —
-    ///     added after the user found too many suggestions, several
-    ///     false: this reuses the same break/drop detector already known
-    ///     to be imperfect (see CLAUDE.md's Carroussel validation), so a
-    ///     short 2-bar dip isn't worth surfacing even where it's real.
-    ///  2. The single start of `.outro`, unconditionally — the outro is
-    ///     definitionally the track's tail, no run-length filter needed
-    ///     the way a mid-track dip does.
-    /// Both feed the same combined "next one either way" countdown.
-    private func upcomingExit(elapsed: Double?, info: DjayStructureInfo?) -> UpcomingCue? {
-        guard let elapsed, let info, !info.bars.isEmpty else { return nil }
-        let minExitRunBars = 4
-        var exitTimes: [Double] = []
-        var runStart: Double?
-        var runLength = 0
-        var sawOutro = false
-        for bar in info.bars {
-            if bar.section == .breakSection {
-                if runStart == nil { runStart = bar.startTime }
-                runLength += 1
-            } else {
-                if let start = runStart, runLength >= minExitRunBars { exitTimes.append(start) }
-                runStart = nil
-                runLength = 0
-            }
-            if bar.section == .outro, !sawOutro {
-                exitTimes.append(bar.startTime)
-                sawOutro = true
-            }
-        }
-        if let start = runStart, runLength >= minExitRunBars { exitTimes.append(start) }
-
-        exitTimes.append(contentsOf: melodicThinningExitTimes(bars: info.bars, minRunBars: minExitRunBars))
-
-        guard let next = exitTimes.filter({ $0 > elapsed }).min() else { return nil }
-        return UpcomingCue(secondsUntil: next - elapsed, barNumber: barNumber(at: next, info: info))
-    }
-
-    /// Runs of consecutive bars where the melodic/textural layer (mid +
-    /// treble energy) has genuinely thinned out relative to the track's own
-    /// "loud" baseline — added 2026-07-25, user observation from real
-    /// listening: "souvent sur sortie il n'y a pas de changement
-    /// particulier" (kick-absence alone often isn't audible as a real
-    /// change when a pad/lead keeps a break full-sounding; conversely, a
-    /// nappe/melody/hi-hat layer actually dropping out — even with the kick
-    /// still present — can be the more perceptible, more DJ-relevant exit
-    /// point). Mirrors the kick-baseline technique `labelStructure` already
-    /// uses for `.breakSection` (percentile baseline over "loud" bars, a
-    /// ratio threshold, a minimum run length) but applied to mid+treble
-    /// instead of bass, so it catches this independently of whether the
-    /// kick itself is present. `0.4` reuses `DjayLibraryLookup
-    /// .StructureConstants.kickPresentRatio`'s value as a starting point
-    /// (that constant is private to DjayBridge, not otherwise reachable
-    /// from here) — like several of that file's texture-related
-    /// thresholds, NOT yet empirically validated against a real track the
-    /// way the kick-presence ratio itself was.
-    private func melodicThinningExitTimes(bars: [StructureBar], minRunBars: Int) -> [Double] {
-        guard !bars.isEmpty else { return [] }
-        let textures = bars.map { $0.midEnergy + $0.trebleEnergy }
-        let totals = bars.map { $0.totalEnergy }
-        let loudLevel = percentile(totals, 55)
-        let loudTextures = zip(textures, totals).filter { $0.1 > loudLevel }.map { $0.0 }
-        let baseline = loudTextures.isEmpty ? percentile(textures, 50) : percentile(loudTextures, 50)
-        guard baseline > 1e-9 else { return [] }
-        let textureRatio = 0.4
-        let thin = textures.map { $0 < textureRatio * baseline }
-
-        var times: [Double] = []
-        var runStart: Double?
-        var runLength = 0
-        for (i, bar) in bars.enumerated() {
-            if thin[i] {
-                if runStart == nil { runStart = bar.startTime }
-                runLength += 1
-            } else {
-                if let start = runStart, runLength >= minRunBars { times.append(start) }
-                runStart = nil
-                runLength = 0
-            }
-        }
-        if let start = runStart, runLength >= minRunBars { times.append(start) }
-        return times
-    }
-
-    /// Same linear-interpolation percentile as `DjayLibraryLookup`'s
-    /// private helper of the same name (numpy-style) — duplicated rather
-    /// than exposed publicly across the module boundary, since this is the
-    /// only place in `PhraseCounterApp` that needs it.
-    private func percentile(_ values: [Double], _ p: Double) -> Double {
-        guard !values.isEmpty else { return 0 }
-        let sorted = values.sorted()
-        if sorted.count == 1 { return sorted[0] }
-        let rank = (p / 100.0) * Double(sorted.count - 1)
-        let lo = Int(rank.rounded(.down))
-        let hi = Int(rank.rounded(.up))
-        if lo == hi { return sorted[lo] }
-        let frac = rank - Double(lo)
-        return sorted[lo] * (1 - frac) + sorted[hi] * frac
-    }
-
     private func position(
         elapsed: Double?, info: DeckInfo, clock: PhraseClock, fallback: (bpm: Double, percent: Double)?
     ) -> PhraseClock.Position? {
@@ -629,7 +496,23 @@ final class AppState: ObservableObject {
     }
 
 
+    /// Triggered by the 16/32 picker's `didSet` — was writing to `store`
+    /// unconditionally, for ANY calibration source (auto djay lookup,
+    /// djay's own corrected grid, or manual). That silently turned an
+    /// auto-calibrated track into what `handleTrackChange`'s
+    /// `store.lookup` treats as a manually-calibrated one from then on —
+    /// found 2026-07-27 from a user report: reloading a track (never
+    /// calibrated with ⌃⌥1/⌃⌥2) started showing "manuel"/"manual" after
+    /// simply toggling 16↔32 on it once. Gated to only persist when this
+    /// deck's calibration source IS already the manual one, matching what
+    /// `handleTrackChange` will actually treat a hit here as meaning.
+    /// Trade-off: the 16/32 choice is no longer remembered across reloads
+    /// for an auto-calibrated track (only for a manually-calibrated one) —
+    /// there was never a separate place to remember "just the picker
+    /// preference" without implying a manual offset override too.
     private func persistPref(deck: Int) {
+        let source = deck == 1 ? deck1CalibrationSource : deck2CalibrationSource
+        guard source == L.t("manuel", "manual") else { return }
         let info = deck == 1 ? deck1Info : deck2Info
         let clock = deck == 1 ? phraseClock1 : phraseClock2
         guard let title = info.title, let artist = info.artist,

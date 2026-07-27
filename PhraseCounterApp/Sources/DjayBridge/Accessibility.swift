@@ -105,3 +105,66 @@ public func getDjayMainWindowWidth(_ app: AXUIElement) -> CGFloat? {
     guard AXValueGetValue(sizeValue as! AXValue, .cgSize, &size) else { return nil }
     return size.width
 }
+
+// MARK: - Per-deck screen position (2026-07-27, "one-panel-per-deck" variant)
+
+/// Approximate on-screen bounding region of one deck's own UI elements
+/// (title, artist, BPM, elapsed/remaining time, etc. — anything whose
+/// label contains "Deck N"/"Platine N", same matching DeckParser's
+/// `findLabeledElements` uses), read straight off AX position/size rather
+/// than through the label→value dictionary that function builds, since
+/// only the raw elements carry a frame. Returned in AX's own coordinate
+/// space (top-down, origin top-left) — see `convertAXPointToAppKit` for
+/// the flip a caller needs before using this to place an NSPanel.
+///
+/// Best-effort, not exact: it's a union of whatever scattered elements
+/// happen to be labeled for this deck, not a single "the deck's frame" AX
+/// attribute (djay doesn't expose one) — can end up wider/taller than the
+/// visual turntable area if some labeled control sits elsewhere in the
+/// window. Nil (not a zero rect) whenever nothing for this deck is
+/// currently readable, so callers can fall back to a fixed default
+/// position rather than place a panel at a nonsensical (0,0)-ish spot.
+public func getDeckScreenFrame(_ app: AXUIElement, deckNumber: Int) -> CGRect? {
+    var frames: [CGRect] = []
+    collectDeckElementFrames(app, deckNumber: deckNumber, frames: &frames, depth: 0)
+    guard let first = frames.first else { return nil }
+    return frames.dropFirst().reduce(first) { $0.union($1) }
+}
+
+private func collectDeckElementFrames(_ element: AXUIElement, deckNumber: Int, frames: inout [CGRect], depth: Int) {
+    let label = getLabel(element) ?? ""
+    if !label.isEmpty, label.contains("Deck \(deckNumber)") || label.contains("Platine \(deckNumber)"),
+       let frame = getElementFrame(element) {
+        frames.append(frame)
+    }
+    guard depth < 6 else { return }
+    for child in getChildren(element) {
+        collectDeckElementFrames(child, deckNumber: deckNumber, frames: &frames, depth: depth + 1)
+    }
+}
+
+private func getElementFrame(_ element: AXUIElement) -> CGRect? {
+    guard let positionValue = getAttr(element, kAXPositionAttribute),
+          let sizeValue = getAttr(element, kAXSizeAttribute) else { return nil }
+    var position = CGPoint.zero
+    var size = CGSize.zero
+    guard AXValueGetValue(positionValue as! AXValue, .cgPoint, &position),
+          AXValueGetValue(sizeValue as! AXValue, .cgSize, &size) else { return nil }
+    return CGRect(origin: position, size: size)
+}
+
+/// AX screen coordinates are top-down (origin top-left of the PRIMARY
+/// screen, y grows downward — Quartz/CoreGraphics display space).
+/// NSWindow/NSScreen frames are bottom-up (origin bottom-left of the
+/// primary screen, y grows upward). `NSScreen.screens.first` is always
+/// the screen containing the menu bar, i.e. the one whose frame anchors
+/// AppKit's whole global coordinate space at (0,0) — its height is what
+/// this flip is relative to, regardless of which screen the AX point
+/// itself is actually on (matches the primary-screen assumption already
+/// made elsewhere in this file, e.g. `getDjayMainWindowWidth`'s width-only
+/// read; a djay window on a secondary display arranged above/below the
+/// primary one is a known imprecision, not handled here).
+public func convertAXPointToAppKit(_ point: CGPoint) -> CGPoint {
+    let primaryHeight = NSScreen.screens.first?.frame.height ?? 0
+    return CGPoint(x: point.x, y: primaryHeight - point.y)
+}

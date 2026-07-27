@@ -68,13 +68,19 @@ enum Tokens {
     // for a fraction of a second mid-mix, not read closely; the smallest
     // sizes especially (micro/caption) needed real headroom, not a token
     // increase.
+    //
+    // Bumped again ~20% 2026-07-27, on the one-panel-per-deck variant:
+    // "est-il possible de tout écrire plus gros ?" — each panel is now
+    // narrower (sized to one deck, not djay's whole window width), so the
+    // same `scale` factor as before produced smaller absolute text than
+    // the combined banner did at a typical window size.
     enum TypeSize {
-        static let hero: CGFloat = 56       // the phrase number
-        static let title: CGFloat = 21      // mesure/temps row
-        static let headline: CGFloat = 16   // deck title, primary countdowns
-        static let body: CGFloat = 14
-        static let caption: CGFloat = 13
-        static let micro: CGFloat = 11.5    // secondary-row countdowns, fine print
+        static let hero: CGFloat = 68       // the phrase number
+        static let title: CGFloat = 26      // mesure/temps row
+        static let headline: CGFloat = 19   // deck title, primary countdowns
+        static let body: CGFloat = 17
+        static let caption: CGFloat = 16
+        static let micro: CGFloat = 14      // secondary-row countdowns, fine print
     }
 
     static func font(_ base: CGFloat, scale: CGFloat, weight: Font.Weight = .regular, design: Font.Design = .default) -> Font {

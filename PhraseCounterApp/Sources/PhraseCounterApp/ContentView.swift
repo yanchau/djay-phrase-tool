@@ -1,73 +1,34 @@
 import SwiftUI
 import AppKit
+import DjayBridge
 
-/// Two thin horizontal bars (deck 1 above deck 2), replacing the previous
-/// tall side-by-side columns — see DeckPhraseView's header comment for why
-/// (2026-07-24 community feedback: the old shape blocked too much of
-/// djay Pro's own screen during a live set).
+/// 2026-07-27, "one-panel-per-deck" variant: this now renders ONE deck
+/// (`deckNumber` picks deck 1 or 2's slice of `AppState`'s per-deck
+/// published properties) instead of both decks stacked in one panel —
+/// `main.swift` instantiates this view twice, once per independent
+/// `NSPanel`, each positioned above its own deck in djay Pro (see
+/// `Accessibility.swift`'s `getDeckScreenFrame`). Published as its own new
+/// release alongside the combined two-deck banner, not replacing it — see
+/// DeckPhraseView.swift's header comment.
 ///
-/// Rebuilt 2026-07-25 (`impeccable`/`adapt`, native pass) around a single
-/// root cause behind three reported bugs at once — elements vanishing on
-/// resize (not just at first open), hover tooltips clipped depending on
-/// window size, and the overlap between the close/resize controls and the
-/// 16/32 picker:
+/// Layout/clipping fixes below carried over unchanged from the combined
+/// version (still apply per-panel): a bounded-width `ScrollView(.vertical)`
+/// so `ViewThatFits` measures real width, a shape-drawn (not clipped)
+/// rounded background so hover tooltips aren't cut off, and auto-fit
+/// height via `ContentHeightKey` so a deck that wraps onto a second line
+/// doesn't get silently cut off at the bottom.
 ///
-/// 1. The previous `ScrollView([.horizontal, .vertical])` wrapper offered
-///    its content an effectively UNBOUNDED width on the horizontal axis
-///    (that's what lets a ScrollView scroll). `DeckPhraseView`'s
-///    `ViewThatFits` — which decides how many secondary countdowns fit —
-///    needs a real, finite width to decide against. Given infinite width it
-///    always "fits" the largest variant, which then silently overflowed
-///    into the scrollable range and got clipped by the panel's own edge —
-///    invisible, since this borderless HUD shows no scrollbar. That's the
-///    exact "disappears on resize, was fine at first open" symptom: at
-///    open, the panel happened to be wide enough for the real content to
-///    coincide with what ViewThatFits (wrongly) rendered; shrinking the
-///    window broke that coincidence.
-/// 2. `.cornerRadius(...)` is a CLIPPING modifier (it's `clipShape` under
-///    the hood) — applying it to the content stack clips every descendant's
-///    rendered output to the panel's current bounds, including hover
-///    tooltips rendered as `.overlay()`s deep inside `DeckPhraseView`. No
-///    direction a tooltip could grow in was safe once the panel itself
-///    got small enough.
-///
-/// Fix for both: give the content a real, bounded WIDTH
-/// (`.frame(width: geo.size.width, ...)`) so `ViewThatFits` measures
-/// against the truth on the horizontal axis. Swap the clip-based rounded
-/// background for a shape-drawn one (`RoundedRectangle(...).fill(...)` as
-/// the background, no `.cornerRadius()` call) so the panel still LOOKS
-/// rounded without clipping anything that overflows it, like a tooltip.
-///
-/// Second pass, same day: dropping the ScrollView entirely (as the first
-/// version of this fix did) traded the width bug for a height bug — once
-/// `DeckPhraseView` can wrap onto a second line (see its header comment,
-/// point 2 of the 2026-07-25 refinements), a deck's real content can be
-/// taller than whatever height the window happens to be at, and with no
-/// scroll fallback at all, the SECOND deck's row was getting silently cut
-/// off at the bottom instead. Restored a `ScrollView`, but **vertical
-/// only** this time — unlike the original `[.horizontal, .vertical]`
-/// version, a vertical-only ScrollView still gives its content a bounded,
-/// real WIDTH (only the vertical axis is left unbounded), so `ViewThatFits`
-/// keeps measuring correctly; it just also stops silently swallowing
-/// height overflow the way removing it entirely would.
-///
-/// Third pass, same day: a scrollbar-only fallback is real but not
-/// discoverable on a borderless HUD glanced at mid-mix (`showsIndicators:
-/// false`, deliberately, so the panel doesn't show a distracting scroll
-/// track at rest) — real-condition screenshots showed deck 2 simply cut off
-/// with no visible hint that scrolling would reveal it. Added auto-fit:
-/// `ContentHeightKey` measures the content's true intrinsic height (before
-/// the `minHeight` fill-the-window stretch below), reported up through
-/// `AppState.desiredContentHeight`; `main.swift` resizes the `NSPanel`'s
-/// actual height to match. Tried GROW-ONLY first, reverted the same day —
-/// see `main.swift`'s comment on `heightObserver` for why (it ratcheted the
-/// panel taller permanently after the first two-line moment, which blocked
-/// too much of djay Pro for the rest of the session — worse than the
-/// jitter risk it was meant to avoid).
-/// Reports the content's true intrinsic height (measured before the
-/// `minHeight` fill-the-window stretch is applied) up to `ContentView`, so
-/// it can ask `main.swift` to grow the actual `NSPanel` when content needs
-/// more room than the window currently has. See the header comment above.
+/// 2026-07-28: briefly tried making the panel HUG its content's natural
+/// width instead of stretching to fill the window (a `ContentWidthKey`
+/// mirroring `ContentHeightKey` below, plus a live width auto-fit in
+/// main.swift) — reverted the same day after it turned out to have a
+/// genuine infinite-growth bug (a `Spacer` inside `DeckPhraseView` made
+/// the width MEASUREMENT self-referential with the width it was fed —
+/// see CLAUDE.md for the full diagnosis) that a follow-up fix attempt
+/// still didn't fully resolve. Back to filling `geo.size.width` — the
+/// panel's default width is set once at launch (`main.swift`'s
+/// `panelWidth(forDeck:)`) and otherwise left to manual dragging/
+/// resizing, which is fully free (`PhraseCounterPanel.constrainFrameRect`).
 private struct ContentHeightKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
@@ -77,82 +38,65 @@ private struct ContentHeightKey: PreferenceKey {
 
 struct ContentView: View {
     @EnvironmentObject var appState: AppState
+    let deckNumber: Int
 
     /// Reserved on the trailing edge of the content so the 16/32 picker
-    /// never sits directly under the close button (top-right) or resize
-    /// handle (bottom-right) — both are absolutely positioned corner
-    /// overlays on the panel as a whole, independent of which deck row is
-    /// underneath them. Found 2026-07-25: at the previous layout the
-    /// picker's natural position butted right up against both controls.
+    /// never sits directly under the resize handle (bottom-trailing).
     private let controlReserve: CGFloat = 30
+    /// Reserved on the LEADING edge (2026-07-28) — the close button moved
+    /// to top-leading this session (see the `.overlay(alignment:
+    /// .topLeading)` below) to stop it overlapping the resize handle at
+    /// bottom-trailing, but with the panel now hugging its content's
+    /// natural width instead of always stretching to fill the window (see
+    /// this file's header comment), that left it sitting right on top of
+    /// the deck-number label ("D1"/"D2") instead — confirmed directly by
+    /// the user. Smaller than `controlReserve`: this only needs to clear
+    /// one small circular button, not a button plus a separate resize grip.
+    private let controlReserveLeading: CGFloat = 22
+
+    private var info: DeckInfo { deckNumber == 1 ? appState.deck1Info : appState.deck2Info }
+    // Named `playPosition`, not `position` — `View` already declares a
+    // `position(_:)` modifier, and Swift's overload resolution picked that
+    // curried method instead of this computed property when they shared a
+    // name, producing a confusing "cannot convert (CGPoint) -> some View"
+    // build error at the call site below.
+    private var playPosition: PhraseClock.Position? { deckNumber == 1 ? appState.deck1Position : appState.deck2Position }
+    private var calibrationSource: String? { deckNumber == 1 ? appState.deck1CalibrationSource : appState.deck2CalibrationSource }
+    private var structureInfo: DjayStructureInfo? { deckNumber == 1 ? appState.deck1StructureInfo : appState.deck2StructureInfo }
+    private var currentSection: StructureBar.Section? { deckNumber == 1 ? appState.deck1CurrentSection : appState.deck2CurrentSection }
+    private var upcomingCue: AppState.UpcomingCue? { deckNumber == 1 ? appState.deck1UpcomingCue : appState.deck2UpcomingCue }
+    private var nextPhraseBar: Int? { deckNumber == 1 ? appState.deck1NextPhraseBar : appState.deck2NextPhraseBar }
+    private var elapsed: Double? { deckNumber == 1 ? appState.deck1Elapsed : appState.deck2Elapsed }
+    private var pressPlayIn: AppState.PressPlayHint? { deckNumber == 1 ? appState.deck1PressPlayIn : appState.deck2PressPlayIn }
+    private var beatsPerPhraseBinding: Binding<Int> {
+        deckNumber == 1 ? $appState.deck1BeatsPerPhrase : $appState.deck2BeatsPerPhrase
+    }
 
     var body: some View {
-        // Same live-scaling principle as before (2026-07-20): one `scale`
-        // factor from whichever of width/height is more constraining, so
-        // resizing the window actually grows/shrinks the content instead
-        // of just adding empty margin.
-        //
-        // Tried width-only 2026-07-25 (theory: height feeding into `scale`
-        // could loop with the height auto-fit below). Reverted immediately
-        // — real-condition testing showed it broke height-driven resizing
-        // outright (font size stopped changing when only height changed)
-        // and made the 2-line layout trigger MORE often, not less, since a
-        // short window no longer capped `scale` down. See
-        // `Tokens.baselineBannerHeight`'s comment for the full account.
         GeometryReader { geo in
             let widthScale = geo.size.width / Tokens.baselineBannerWidth
             let heightScale = geo.size.height / Tokens.baselineBannerHeight
             let scale = min(Tokens.maxScale, max(Tokens.minScale, min(widthScale, heightScale)))
 
             ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 0) {
-                    DeckPhraseView(
-                        scale: scale,
-                        deckNumber: 1,
-                        info: appState.deck1Info,
-                        position: appState.deck1Position,
-                        calibrationSource: appState.deck1CalibrationSource,
-                        structureInfo: appState.deck1StructureInfo,
-                        currentSection: appState.deck1CurrentSection,
-                        upcomingTransition: appState.deck1UpcomingTransition,
-                        upcomingCue: appState.deck1UpcomingCue,
-                        upcomingExit: appState.deck1UpcomingExit,
-                        nextPhraseBar: appState.deck1NextPhraseBar,
-                        elapsed: appState.deck1Elapsed,
-                        pressPlayIn: appState.deck1PressPlayIn,
-                        beatsPerPhrase: $appState.deck1BeatsPerPhrase
-                    )
-                    Divider()
-                        .background(Tokens.textSecondary.opacity(0.2))
-                    DeckPhraseView(
-                        scale: scale,
-                        deckNumber: 2,
-                        info: appState.deck2Info,
-                        position: appState.deck2Position,
-                        calibrationSource: appState.deck2CalibrationSource,
-                        structureInfo: appState.deck2StructureInfo,
-                        currentSection: appState.deck2CurrentSection,
-                        upcomingTransition: appState.deck2UpcomingTransition,
-                        upcomingCue: appState.deck2UpcomingCue,
-                        upcomingExit: appState.deck2UpcomingExit,
-                        nextPhraseBar: appState.deck2NextPhraseBar,
-                        elapsed: appState.deck2Elapsed,
-                        pressPlayIn: appState.deck2PressPlayIn,
-                        beatsPerPhrase: $appState.deck2BeatsPerPhrase
-                    )
-                }
+                DeckPhraseView(
+                    scale: scale,
+                    deckNumber: deckNumber,
+                    info: info,
+                    position: playPosition,
+                    calibrationSource: calibrationSource,
+                    structureInfo: structureInfo,
+                    currentSection: currentSection,
+                    upcomingCue: upcomingCue,
+                    nextPhraseBar: nextPhraseBar,
+                    elapsed: elapsed,
+                    pressPlayIn: pressPlayIn,
+                    beatsPerPhrase: beatsPerPhraseBinding
+                )
+                .padding(.leading, controlReserveLeading * scale)
                 .padding(.trailing, controlReserve * scale)
-                // `minHeight`, not `height` (2026-07-25) — fills the window
-                // when content is shorter (the common case), but lets the
-                // ScrollView take over instead of clipping when a wrapped
-                // two-line deck needs more room than the window currently has.
                 .frame(width: geo.size.width, alignment: .top)
                 .background(
-                    // Measures the TRUE content height at this point —
-                    // width-bounded, but before the minHeight stretch below
-                    // artificially inflates it to fill the window. Placed
-                    // in `.background` so it doesn't affect layout, only
-                    // reports it.
                     GeometryReader { contentProxy in
                         Color.clear.preference(key: ContentHeightKey.self, value: contentProxy.size.height)
                     }
@@ -163,11 +107,6 @@ struct ContentView: View {
                         .fill(Tokens.surface)
                 )
                 .overlay(
-                    // Hairline edge (2026-07-24 feedback) — gives the panel
-                    // a definite boundary against djay's own colorful,
-                    // unpredictable waveform behind it, instead of relying
-                    // on background opacity alone. A stroke, not a clip — it
-                    // doesn't cut off anything that overflows the shape.
                     RoundedRectangle(cornerRadius: 10 * scale)
                         .strokeBorder(Tokens.stroke, lineWidth: 1)
                 )
@@ -175,16 +114,10 @@ struct ContentView: View {
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .onPreferenceChange(ContentHeightKey.self) { height in
-                appState.desiredContentHeight = Double(height)
+                if deckNumber == 1 { appState.desiredContentHeight1 = Double(height) }
+                else { appState.desiredContentHeight2 = Double(height) }
             }
             .overlayPreferenceValue(HoverTipPreferenceKey.self) { request in
-                // Attached HERE — outside the ScrollView, at the panel's
-                // own outermost geometry — so it is structurally exempt
-                // from any inner clipping (the ScrollView's viewport, any
-                // future `.clipShape`). This is what makes the fix
-                // definitive rather than another heuristic: it isn't
-                // guessing which direction is safe, it's rendered where
-                // nothing can cut it off in the first place.
                 TooltipOverlay(request: request, panelSize: geo.size)
             }
             .overlay(alignment: .bottomTrailing) {
@@ -201,9 +134,21 @@ struct ContentView: View {
                 .padding(6)
                 .help(L.t("Glisser pour redimensionner (agrandir ou réduire)", "Drag to resize (bigger or smaller)"))
             }
-            .overlay(alignment: .topTrailing) {
-                // The panel is a borderless NSPanel (deliberate — no title
+            .overlay(alignment: .topLeading) {
+                // Each panel is a borderless NSPanel (deliberate — no title
                 // bar for a HUD), so it has no native close button either.
+                // Closing either deck's panel quits the whole app — this is
+                // a single-process tool, not two independent programs.
+                //
+                // Top-LEADING, not top-trailing (2026-07-28) — with the
+                // panel now hugging its content's natural width instead of
+                // always stretching to fill the window (see this file's
+                // header comment), a short single-line row left the close
+                // button's top-right corner and the resize handle's
+                // bottom-right corner close enough together to visually
+                // overlap. Opposite corners entirely removes the
+                // possibility, regardless of how short/narrow the panel
+                // ends up.
                 Button {
                     NSApplication.shared.terminate(nil)
                 } label: {

@@ -2,3 +2,24 @@
 __pycache__/
 *.pyc
 dist/
+
+# Build artifacts
+build/
+.build/
+*.zip
+
+# Never publish: personal data, library copies, private notes
+# (a pre-commit hook in .git/hooks also blocks these with an explicit warning)
+CLAUDE.md
+claude-historiques/
+exploration/
+*.jsonl
+djayMediaLibrary*
+*.djayMetadata
+downbeat-offsets.json
+*.sqlite
+*.sqlite3
+*.db
+.env
+*.pem
+id_rsa*
