@@ -24,13 +24,11 @@ Read [`docs/TECHNICAL.md`](docs/TECHNICAL.md) for the full reverse-engineering w
 
 ## Screenshot
 
-> Screenshot below is from the previous **combined-banner** layout (v1.1.0, both decks in one panel) — an updated screenshot of the new independent-per-deck panels (v1.2.0) is coming soon. The description in [Reading the panel](#reading-the-panel) already reflects v1.2.0 (no exit/structural-change countdowns), so it won't match this image exactly until it's replaced.
-
-![The compact floating banner above djay Pro, one thin horizontal row per deck: title, artist, phrase number in violet, bar/beat position, a countdown to the next phrase boundary, a section badge (GROOVE/INTRO/BREAK/DROP/OUTRO), and a second row with cue, exit, and structural-change countdowns.](docs/images/screenshot.png)
+![Two independent floating panels above djay Pro's own waveform view, one per deck: deck number, source icon, title, artist, phrase number in violet, bar/beat position, a countdown to the next phrase boundary, a section badge (INTRO here on both decks), a cue-point countdown, and the 16/32 picker.](docs/images/screenshot.png)
 
 Shown in French here — the panel's own text automatically follows your Mac's system language (French or English), nothing to configure. djay Pro itself is read correctly regardless of which language *it's* set to, independently of this.
 
-A taller, earlier version of the panel (with a full scrolling waveform and energy scale, since replaced by the compact banner above) is kept for reference at [`docs/images/screenshot-v1-tall-columns.png`](docs/images/screenshot-v1-tall-columns.png).
+Earlier versions of the panel are kept for reference: the single combined banner (v1.1.0) at [`docs/images/screenshot-v1.1-combined-banner.png`](docs/images/screenshot-v1.1-combined-banner.png), and the original tall columns with a full scrolling waveform and energy scale (v1.0.0) at [`docs/images/screenshot-v1-tall-columns.png`](docs/images/screenshot-v1-tall-columns.png).
 
 ### Reading the panel
 
