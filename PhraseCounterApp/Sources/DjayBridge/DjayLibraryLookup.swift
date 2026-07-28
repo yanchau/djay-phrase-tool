@@ -412,7 +412,20 @@ public final class DjayLibraryLookup {
             }
         }
 
-        return times.filter { $0.isFinite && $0 >= 0 }.sorted()
+        // Upper bound added 2026-07-28 (real user report, seen once, a
+        // screenshot from 2026-07-26 showing a cue countdown of
+        // "8547483333399940578367897600.0s"): the back-reference pattern
+        // this function scans for (`2b 05 <refByte> 13 00`) is only 5
+        // bytes — for some blobs, that exact sequence can coincidentally
+        // occur somewhere that ISN'T a real cue-time back-reference (a
+        // false-positive byte match), and the 4 bytes read right after it
+        // get reinterpreted as float32 LE regardless — giving a finite,
+        // positive, but nonsensical value that the old `.isFinite && >= 0`
+        // filter didn't catch (it was never designed to catch "technically
+        // valid float, wrong data"). No real track needs a cue past a few
+        // hours in; anything beyond that is treated as a misread rather
+        // than displayed as-is.
+        return times.filter { $0.isFinite && $0 >= 0 && $0 < 21_600 }.sorted()
     }
 
     /// Reads a little-endian float32. `tagged: true` expects the 2-byte
