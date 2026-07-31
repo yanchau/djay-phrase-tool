@@ -278,7 +278,22 @@ final class AppState: ObservableObject {
     /// downbeat — see DjayBridge/DjayLibraryLookup.swift) asynchronously so
     /// most tracks never need manual calibration at all.
     private func handleTrackChange(deck: Int, info: DeckInfo) {
-        guard let title = info.title, let artist = info.artist else { return }
+        // Artist is NOT required (2026-08-01, real user report — a track
+        // whose title displayed correctly but stayed on "Searching djay's
+        // database…" forever): confirmed directly against the live
+        // database that this track's own stored artist is the empty
+        // string (djay itself shows it with no artist). `DeckParser`
+        // never populates `info.artist` for an empty AX value (its
+        // `!value.isEmpty` guard), so this deck's `info.artist` was `nil`
+        // — and requiring it here meant the function returned before ever
+        // attempting a lookup, even though the track WAS fully analyzed
+        // and findable by title alone (verified: its stored artist is
+        // also `""`, so an empty-string lookup artist matches it exactly
+        // via `artistsMatch`). Falling back to `""` lets every downstream
+        // call (already typed as non-optional `artist: String`) proceed
+        // as it would for any other track.
+        guard let title = info.title else { return }
+        let artist = info.artist ?? ""
         let prevTitle = deck == 1 ? previousTitle1 : previousTitle2
         let prevArtist = deck == 1 ? previousArtist1 : previousArtist2
         guard title != prevTitle || artist != prevArtist else { return }
@@ -325,8 +340,20 @@ final class AppState: ObservableObject {
                 if let accessStatus { self.dataAccessStatus = accessStatus }
                 // The deck may have moved on to a different track while the
                 // (disk-bound) lookup was running — don't apply a stale result.
+                //
+                // `currentInfo.artist ?? ""`, not a bare `currentInfo.artist`
+                // (2026-08-01, same real report as the artist-required fix
+                // above): `artist` here is always a non-optional `String`
+                // (defaulted to `""` when `info.artist` was `nil`), but
+                // `currentInfo.artist` is still `String?` — for a track with
+                // no artist tag, comparing `nil == ""` is always false in
+                // Swift, so this guard silently discarded every successful
+                // lookup for exactly the tracks the fix above was meant to
+                // unblock. Confirmed via direct database query (Python) that
+                // the actual `DjayLibraryLookup.lookup` call succeeds for
+                // these tracks — the result just never survived this check.
                 let currentInfo = deck == 1 ? self.deck1Info : self.deck2Info
-                guard currentInfo.title == title, currentInfo.artist == artist else {
+                guard currentInfo.title == title, (currentInfo.artist ?? "") == artist else {
                     return
                 }
                 guard let result else {
@@ -361,8 +388,12 @@ final class AppState: ObservableObject {
             let result = self?.libraryLookup.lookupStructure(artist: artist, title: title, durationHint: durationHint)
             DispatchQueue.main.async {
                 guard let self else { return }
+                // `currentInfo.artist ?? ""` — see `handleTrackChange`'s
+                // completion handler for why a bare `currentInfo.artist`
+                // comparison silently discards results for artist-less
+                // tracks.
                 let currentInfo = deck == 1 ? self.deck1Info : self.deck2Info
-                guard currentInfo.title == title, currentInfo.artist == artist else { return }
+                guard currentInfo.title == title, (currentInfo.artist ?? "") == artist else { return }
                 if deck == 1 { self.deck1StructureInfo = result } else { self.deck2StructureInfo = result }
             }
         }
@@ -377,8 +408,12 @@ final class AppState: ObservableObject {
             let result = self?.libraryLookup.lookupCuePoints(artist: artist, title: title, durationHint: durationHint)
             DispatchQueue.main.async {
                 guard let self else { return }
+                // `currentInfo.artist ?? ""` — see `handleTrackChange`'s
+                // completion handler for why a bare `currentInfo.artist`
+                // comparison silently discards results for artist-less
+                // tracks.
                 let currentInfo = deck == 1 ? self.deck1Info : self.deck2Info
-                guard currentInfo.title == title, currentInfo.artist == artist else { return }
+                guard currentInfo.title == title, (currentInfo.artist ?? "") == artist else { return }
                 if deck == 1 { self.deck1CuePoints = result ?? [] } else { self.deck2CuePoints = result ?? [] }
             }
         }
@@ -548,7 +583,11 @@ final class AppState: ObservableObject {
         else { phraseClock2.downbeatOffsetSeconds = e; deck2CalibrationSource = L.t("manuel", "manual") }
 
         let info = deck == 1 ? deck1Info : deck2Info
-        guard let title = info.title, let artist = info.artist else { return }
+        // Artist not required — see `handleTrackChange`'s comment on the
+        // same fix. `DownbeatOffsetStore` already accepts `artist:
+        // String?` and normalizes nil/empty consistently on its own.
+        guard let title = info.title else { return }
+        let artist = info.artist
         let bpm = PhraseClock.parseBPM(info.bpm)
         store.upsert(
             artist: artist, title: title, elapsedSecondsAtDownbeat: e,
@@ -577,8 +616,11 @@ final class AppState: ObservableObject {
         guard source == L.t("manuel", "manual") else { return }
         let info = deck == 1 ? deck1Info : deck2Info
         let clock = deck == 1 ? phraseClock1 : phraseClock2
-        guard let title = info.title, let artist = info.artist,
+        // Artist not required — see `handleTrackChange`'s comment on the
+        // same fix.
+        guard let title = info.title,
               let offset = clock.downbeatOffsetSeconds else { return }
+        let artist = info.artist
         store.upsert(
             artist: artist, title: title, elapsedSecondsAtDownbeat: offset,
             beatsPerPhrase: deck == 1 ? deck1BeatsPerPhrase : deck2BeatsPerPhrase
