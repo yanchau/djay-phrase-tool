@@ -78,6 +78,7 @@ struct DeckPhraseView: View {
     let nextPhraseBar: Int?
     let elapsed: Double?
     let pressPlayIn: AppState.PressPlayHint?
+    let dataAccessStatus: DjayLibraryLookup.DataAccessStatus
     @Binding var beatsPerPhrase: Int
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -415,6 +416,33 @@ struct DeckPhraseView: View {
                 }
             }
             .fixedSize(horizontal: true, vertical: false)
+        } else if dataAccessStatus != .ok {
+            // Added 2026-07-31 for a real, confirmed report (Algoriddim
+            // forum, "skymakai"): without this branch, a denied "access
+            // data from other apps" permission (macOS App Data protection
+            // — a DIFFERENT permission from Accessibility) looked
+            // IDENTICAL to a track djay just hasn't analyzed yet — both
+            // silently sat on "Searching djay's database…" forever, with
+            // no way for the user (or us, remotely) to tell which one it
+            // was. See `DjayLibraryLookup.checkDataAccess`'s doc comment.
+            HStack(spacing: s(6)) {
+                Text(dataAccessStatus == .permissionDenied
+                    ? L.t("Accès aux données djay refusé", "Access to djay's data denied")
+                    : L.t("Données djay introuvables", "djay's data not found"))
+                    .font(f(Tokens.TypeSize.caption, weight: .semibold))
+                    .foregroundStyle(Tokens.alert)
+            }
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .hoverTip(dataAccessStatus == .permissionDenied
+                ? L.t(
+                    "macOS a refusé l'accès aux données de djay (permission « accès aux données d'autres apps », différente de l'Accessibilité). Dans Terminal : tccutil reset SystemPolicyAppData com.yannick-djay-phrase-tool.phrasecounterapp puis relancer l'app.",
+                    "macOS denied access to djay's own data (the \"access data from other apps\" permission — different from Accessibility). In Terminal: tccutil reset SystemPolicyAppData com.yannick-djay-phrase-tool.phrasecounterapp then relaunch the app."
+                )
+                : L.t(
+                    "Le dossier de données de djay est introuvable à l'emplacement attendu — djay est-il installé et a-t-il déjà analysé au moins une track ?",
+                    "djay's data folder wasn't found where expected — is djay installed, and has it analyzed at least one track?"
+                ), scale: scale)
         } else {
             HStack(spacing: s(6)) {
                 Text(L.t("Recherche dans la base djay…", "Searching djay's database…"))

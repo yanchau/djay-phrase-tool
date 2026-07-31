@@ -91,6 +91,7 @@ struct ContentView: View {
                     nextPhraseBar: nextPhraseBar,
                     elapsed: elapsed,
                     pressPlayIn: pressPlayIn,
+                    dataAccessStatus: appState.dataAccessStatus,
                     beatsPerPhrase: beatsPerPhraseBinding
                 )
                 .padding(.leading, controlReserveLeading * scale)

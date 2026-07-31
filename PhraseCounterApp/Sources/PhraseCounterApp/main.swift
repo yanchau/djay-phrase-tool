@@ -79,9 +79,24 @@ let defaultHeight: CGFloat = 130
 // unconstrained — see `PhraseCounterPanel.constrainFrameRect`).
 let djayWidth = getDjayMainWindowWidth(djay.element) ?? 640
 
+// 2026-07-31: the per-deck width guess was capped to a flat 900pt ceiling
+// regardless of screen size — real user report (Algoriddim forum,
+// skymakai, forum #23): "screen resolution must be at least 1800×1169…
+// it does not work on the default screen resolution of the 14" MacBook
+// Pro." 900+900 = exactly his number. Root cause: `getDeckScreenFrame`'s
+// per-deck bounding box can include a nearly-full-window element (djay's
+// own combined/zoomed waveform view spans edge-to-edge even though it's
+// specifically labeled for one deck), so `deckFrame.width` alone can come
+// out close to djay's ENTIRE window width — two panels each THAT wide,
+// positioned side by side above their own (much narrower) half of the
+// screen, need combined room the deck's own visual area doesn't actually
+// have. Capped to roughly half of djay's own window width instead of a
+// flat number, so it scales down with djay's window/the screen instead of
+// assuming a desktop-sized display.
 func panelWidth(forDeck deckNumber: Int) -> CGFloat {
+    let halfDjayWidth = djayWidth * 0.48 // slightly under half, room for a gap between the two panels
     if let deckFrame = getDeckScreenFrame(djay.element, deckNumber: deckNumber) {
-        return min(900, max(420, deckFrame.width))
+        return max(320, min(halfDjayWidth, deckFrame.width))
     }
     return min(1600, max(420, djayWidth))
 }

@@ -34,6 +34,12 @@ final class AppState: ObservableObject {
     /// only (e.g. "manuel", "auto (apple-music, 127.0 BPM)"). Nil = uncalibrated.
     @Published var deck1CalibrationSource: String?
     @Published var deck2CalibrationSource: String?
+    /// Whether djay's own analysis cache is actually readable — see
+    /// `DjayLibraryLookup.checkDataAccess`'s doc comment. Global, not
+    /// per-deck (it's one directory, not one per deck); re-checked
+    /// whenever a lookup comes back empty so it can recover mid-session if
+    /// the user grants the permission after already launching.
+    @Published var dataAccessStatus: DjayLibraryLookup.DataAccessStatus = .ok
 
     /// Each deck's own true intrinsic content height, as measured by
     /// `ContentView`'s `ContentHeightKey` (2026-07-25) — read by
@@ -188,6 +194,25 @@ final class AppState: ObservableObject {
         var d2 = deck2
         d2.isPlaying = playDebounce2.update(isPlaying: deck2.isPlaying)
 
+        // TEMPORARY diagnostic (2026-07-31) — real user report, not yet
+        // reproduced/explained: the phrase counter visibly jumped around
+        // (phrase 0→5→0, alternating cue/press-play display) on a deck the
+        // user confirms was genuinely paused throughout, at a static
+        // elapsed position, the whole time — ruling out the first, more
+        // mundane theory (a real brief cue-preview hold, which would
+        // legitimately cause exactly this). If it's not that, the
+        // remaining candidates are a transient AX misread feeding a wrong
+        // elapsed/tempo value into `TimeInterpolator`, or the two decks'
+        // data getting momentarily crossed — both hard to pin down without
+        // catching it in the act. This logs ONLY the anomalous case (a
+        // deck debounced as paused whose elapsed-time STRING still changed
+        // since the last poll — which shouldn't be possible if it's
+        // genuinely paused and nothing misread anything) rather than every
+        // poll, to stay small enough to actually read. Remove once the
+        // cause is found — see CLAUDE.md.
+        logPausedElapsedDriftIfAny(deck: 1, debouncedIsPlaying: d1.isPlaying, rawIsPlaying: deck1.isPlaying, newElapsed: d1.elapsedTime, lastKnownElapsed: lastKnownElapsedTime1, bpm: d1.bpm, bpmPercent: d1.bpmPercent)
+        logPausedElapsedDriftIfAny(deck: 2, debouncedIsPlaying: d2.isPlaying, rawIsPlaying: deck2.isPlaying, newElapsed: d2.elapsedTime, lastKnownElapsed: lastKnownElapsedTime2, bpm: d2.bpm, bpmPercent: d2.bpmPercent)
+
         let elapsedTime1 = d1.elapsedTime ?? lastKnownElapsedTime1
         let remainingTime1 = d1.remainingTime ?? lastKnownRemainingTime1
         if let e = d1.elapsedTime { lastKnownElapsedTime1 = e }
@@ -214,6 +239,33 @@ final class AppState: ObservableObject {
 
         deck1Info = d1
         deck2Info = d2
+    }
+
+    /// TEMPORARY diagnostic — see the call site's comment in `handleAXPoll`.
+    /// Appends one line to `~/djay-phrase-tool/data/paused-drift-debug.log`
+    /// only when a deck the debouncer reports as PAUSED has a
+    /// newly-read elapsed-time string that differs from the last one —
+    /// the exact, otherwise-unexplained anomaly being chased. Silent/cheap
+    /// the rest of the time (a single string comparison per poll).
+    private func logPausedElapsedDriftIfAny(
+        deck: Int, debouncedIsPlaying: Bool, rawIsPlaying: Bool,
+        newElapsed: String?, lastKnownElapsed: String?, bpm: String?, bpmPercent: String?
+    ) {
+        guard !debouncedIsPlaying,
+              let newElapsed, let lastKnownElapsed,
+              newElapsed != lastKnownElapsed
+        else { return }
+        let line = "\(Date()) deck=\(deck) debouncedIsPlaying=\(debouncedIsPlaying) rawIsPlaying=\(rawIsPlaying) lastKnownElapsed=\(lastKnownElapsed) newElapsed=\(newElapsed) bpm=\(bpm ?? "nil") bpmPercent=\(bpmPercent ?? "nil")\n"
+        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("djay-phrase-tool/data")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let logURL = dir.appendingPathComponent("paused-drift-debug.log")
+        if let handle = try? FileHandle(forWritingTo: logURL) {
+            handle.seekToEndOfFile()
+            handle.write(line.data(using: .utf8)!)
+            try? handle.close()
+        } else {
+            try? line.write(to: logURL, atomically: true, encoding: .utf8)
+        }
     }
 
     /// Only reacts to genuine, non-nil title/artist changes — a transient
@@ -259,8 +311,18 @@ final class AppState: ObservableObject {
         apply(deck: deck, offset: nil, beatsPerPhrase: nil, source: nil)
         lookupQueue.async { [weak self] in
             let result = self?.libraryLookup.lookup(artist: artist, title: title, durationHint: durationHint)
+            // Checked alongside the lookup itself (not once at startup):
+            // this can flip mid-session if the user grants the permission
+            // in response to the popup after already launching — see
+            // `DjayLibraryLookup.checkDataAccess`'s doc comment for the
+            // real report this answers (skymakai, forum #23: permission
+            // popup + a track confirmed analyzed in djay, panel stuck on
+            // "Searching…" forever with no way to tell the two failure
+            // modes apart).
+            let accessStatus: DjayLibraryLookup.DataAccessStatus? = result != nil ? .ok : self?.libraryLookup.checkDataAccess()
             DispatchQueue.main.async {
                 guard let self else { return }
+                if let accessStatus { self.dataAccessStatus = accessStatus }
                 // The deck may have moved on to a different track while the
                 // (disk-bound) lookup was running — don't apply a stale result.
                 let currentInfo = deck == 1 ? self.deck1Info : self.deck2Info

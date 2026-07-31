@@ -147,6 +147,52 @@ public final class DjayLibraryLookup {
         self.metadataDir = metadataDir
     }
 
+    /// Whether djay's own analysis cache is actually readable — added
+    /// 2026-07-31 for a real, confirmed report (Algoriddim forum, user
+    /// "skymakai"): the panel stayed on "Searching djay's database…"
+    /// forever, with a track confirmed analyzed in djay itself (ruled out
+    /// by the user directly — tested both an iTunes track and one from
+    /// djay's own Collection), while a macOS permission popup ("would like
+    /// to access data from other apps" — the App Data protection,
+    /// `kTCCServiceSystemPolicyAppData`, gates exactly this directory,
+    /// which belongs to djay/Algoriddim, not this app) kept reappearing on
+    /// every launch. Every lookup method in this class (`lookup`,
+    /// `lookupStructure`, `lookupCuePoints`) already silently returns `nil`
+    /// on ANY failure — permission denied and "track genuinely not found"
+    /// were completely indistinguishable from the caller's side, which is
+    /// exactly what made this so hard to diagnose remotely. This is a
+    /// dedicated, separate check so `AppState` can tell the two apart and
+    /// show a message that's actually actionable instead of an infinite
+    /// "searching."
+    public enum DataAccessStatus: Equatable {
+        /// The metadata directory itself is readable — doesn't guarantee
+        /// any SPECIFIC track will be found, only that the permission/path
+        /// problem this exists to catch isn't happening.
+        case ok
+        /// Directory listing failed with a permission-shaped error
+        /// (`NSFileReadNoPermissionError`, or an underlying POSIX `EACCES`)
+        /// — the TCC "access data from other apps" case.
+        case permissionDenied
+        /// Directory listing failed some other way (moved, deleted, djay
+        /// never installed/run) — a real problem, but not a permission fix.
+        case unreadable
+    }
+
+    public func checkDataAccess() -> DataAccessStatus {
+        do {
+            _ = try FileManager.default.contentsOfDirectory(at: metadataDir, includingPropertiesForKeys: nil)
+            return .ok
+        } catch let error as NSError {
+            if error.domain == NSCocoaErrorDomain, error.code == NSFileReadNoPermissionError {
+                return .permissionDenied
+            }
+            if let underlying = error.userInfo[NSUnderlyingErrorKey] as? NSError, underlying.code == Int(EACCES) {
+                return .permissionDenied
+            }
+            return .unreadable
+        }
+    }
+
     /// - Parameter durationHint: the track's duration in seconds, if known
     ///   live (e.g. elapsed+remaining from the Accessibility read). When
     ///   several tracks share the same title+artist (a local file AND an
@@ -371,9 +417,41 @@ public final class DjayLibraryLookup {
     /// subsequent one skips the class name and field names entirely,
     /// using a compact 3-byte back-reference (`0x2b 0x05 <index>`, index
     /// not fixed — varies per track/blob) immediately followed by its
-    /// `time` field's (2-byte tag, 4-byte float32 LE) payload. Verified
-    /// against two real tracks with known cue counts before writing this
-    /// (a single-cue track and a 7-cue track — see CLAUDE.md).
+    /// `time` field's payload. Originally verified against two real
+    /// tracks with known cue counts (a single-cue track and a 7-cue
+    /// track — see CLAUDE.md).
+    ///
+    /// 2026-07-31, two rounds of real user reports, both run down with
+    /// `exploration/dump_cue_points.py` (a read-only diagnostic against
+    /// the live database) before touching this code again:
+    ///
+    /// **Round 1** (missing cues): looked like a single track's cues could
+    /// use more than one back-reference index — fixed by following every
+    /// index found. **That fix was wrong** — shipped it, then got a report
+    /// of a phantom cue (actually a loop's start time) AND cues still
+    /// missing. Structural dump (`2b 08 <name> 00` class markers + which
+    /// back-reference index falls in which class's byte range) showed the
+    /// second index belonged to a genuinely different class,
+    /// `ADCLoopRegion` (confirmed: the bytes right before its first
+    /// occurrence literally spell out `startTime`) — not an alternate
+    /// cue-storage index at all. Reverted to following only
+    /// `ADCCuePoint`'s own index.
+    ///
+    /// **Round 2** (the real cause, found with the user's own cue list for
+    /// a real track as ground truth — brute-forced every byte offset for
+    /// each known cue time to see exactly what preceded it): the float
+    /// tag is **not always 2 bytes**. Some entries have `0x13` followed by
+    /// a payload immediately (1-byte tag); others have `0x13 0x00` before
+    /// the payload (what looks like a 2-byte tag, `0x00` just being the
+    /// payload's own leading byte in the 1-byte case would misdecode
+    /// wildly, and vice versa). Six real, user-confirmed cue times on one
+    /// track split 3-and-3 between the two — no positional pattern found
+    /// to predict which is which ahead of time. Fix: try BOTH payload
+    /// offsets after every `2b 05 <index>` occurrence, keep whichever
+    /// decodes to a plausible cue time (finite, in range) — verified this
+    /// recovers exactly the right six values, with the wrong reading of
+    /// each pair reliably landing outside the plausible range instead of
+    /// colliding with a real one.
     private func cuePoints(uuid: String) -> [Double]? {
         guard let data = readUserDataBlob(uuid: uuid) else { return nil }
         let bytes = [UInt8](data)
@@ -386,15 +464,15 @@ public final class DjayLibraryLookup {
             times.append(firstTime)
         }
 
-        // Determine this blob's per-track back-reference index by scanning
-        // forward for the first `2b 05 <index>` immediately followed by the
-        // float tag `13 00` — i.e. an actual cue-time back-reference, not
+        // This class's own back-reference index: the first `2b 05 <index>`
+        // found after the class marker whose very next byte is the float
+        // type tag `0x13` — i.e. an actual cue-time back-reference, not
         // some other field that happens to start with the same 2 bytes.
         var searchPos = markerEnd
         var refByte: UInt8?
-        while searchPos + 5 <= bytes.count {
+        while searchPos + 4 <= bytes.count {
             guard let found = Self.indexOf(bytes, [0x2b, 0x05], from: searchPos) else { break }
-            if found + 5 <= bytes.count, bytes[found + 3] == 0x13, bytes[found + 4] == 0x00 {
+            if found + 4 <= bytes.count, bytes[found + 3] == 0x13 {
                 refByte = bytes[found + 2]
                 break
             }
@@ -402,13 +480,27 @@ public final class DjayLibraryLookup {
         }
 
         if let refByte {
-            let refPattern: [UInt8] = [0x2b, 0x05, refByte, 0x13, 0x00]
+            let refPattern: [UInt8] = [0x2b, 0x05, refByte]
             var pos = markerEnd
             while let found = Self.indexOf(bytes, refPattern, from: pos) {
-                if let t = Self.readFloat32LE(bytes, at: found + refPattern.count, tagged: false) {
-                    times.append(t)
+                let tagOffset = found + refPattern.count
+                if tagOffset < bytes.count, bytes[tagOffset] == 0x13 {
+                    // Try both possible payload offsets — see this
+                    // function's header comment for why the tag width
+                    // isn't consistent. `readFloat32LE(tagged: false)`
+                    // just reads 4 raw bytes at the given offset, no tag
+                    // validation, so both reads are unconditional; the
+                    // sanity filter below (applied to the whole `times`
+                    // array) is what discards whichever one is wrong.
+                    if let v1 = Self.readFloat32LE(bytes, at: tagOffset + 1, tagged: false) {
+                        times.append(v1)
+                    }
+                    if tagOffset + 1 < bytes.count, bytes[tagOffset + 1] == 0x00,
+                       let v2 = Self.readFloat32LE(bytes, at: tagOffset + 2, tagged: false) {
+                        times.append(v2)
+                    }
                 }
-                pos = found + refPattern.count
+                pos = tagOffset
             }
         }
 
@@ -425,7 +517,11 @@ public final class DjayLibraryLookup {
         // valid float, wrong data"). No real track needs a cue past a few
         // hours in; anything beyond that is treated as a misread rather
         // than displayed as-is.
-        return times.filter { $0.isFinite && $0 >= 0 && $0 < 21_600 }.sorted()
+        // Deduped via Set (2026-07-31, alongside the multi-index scan
+        // above) — the same cue time can now legitimately turn up twice
+        // (e.g. the first fully-spelled entry AND its own back-reference
+        // group both resolving to the same value).
+        return Array(Set(times.filter { $0.isFinite && $0 >= 0 && $0 < 21_600 })).sorted()
     }
 
     /// Reads a little-endian float32. `tagged: true` expects the 2-byte
