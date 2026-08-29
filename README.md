@@ -147,9 +147,15 @@ An AI assistant (Claude Code) reads this repo's README and runs the setup for yo
 
 Full walkthrough: [`docs/GETTING-STARTED-FOR-BEGINNERS.md`](docs/GETTING-STARTED-FOR-BEGINNERS.md) — click it, it opens straight in your browser, nicely formatted, nothing to download first.
 
-## Troubleshooting: stuck on a permission error, or the panel never shows real data
+## Troubleshooting permission errors or a panel stuck on "Searching"
 
-If the app opens but the phrase counter never leaves "not calibrated," or you see a repeated permission popup, or nothing seems to happen at all when you open it — it's almost always the Accessibility permission not being properly granted yet. This exact sequence has worked reliably every time it's been needed, one click at a time, no Terminal required:
+The app needs two separate macOS permissions. Accessibility lets it read djay's live deck text. Files & Folders / App Data lets it read djay's SQLite library and analysis cache. Use the message in the panel to choose the fix:
+
+- **"Can't start"** means Accessibility is missing. Follow the reset sequence below.
+- **"Access to djay's data denied"** means the second permission is missing. Enable PhraseCounterApp under **System Settings → Privacy & Security → Files & Folders**, then quit and relaunch the same app bundle.
+- **"Searching djay's database…" while track names are visible** means Accessibility works. The app retries a failed database lookup every five seconds. It also supports djay layouts that expose only remaining time by deriving elapsed time from an unambiguous analyzed track duration. If duplicate library entries share the same title and artist, expose elapsed time once so the app can disambiguate them. If djay hides both time fields, collapse its library browser so a deck time becomes visible.
+
+To reset a stale Accessibility grant:
 
 1. **Open System Settings.** Either click the Apple menu (top-left corner) → **System Settings**, or press `Cmd + Space`, type `System Settings`, and press `Enter`.
 2. **Navigate to Accessibility.** In the sidebar on the left, click **Privacy & Security**, then scroll down the right-hand list and click **Accessibility**.
@@ -160,7 +166,7 @@ If the app opens but the phrase counter never leaves "not calibrated," or you se
 7. **Grant the permission.** Turn the toggle next to **PhraseCounterApp** **on**.
 8. **Reopen the launcher** — double-click `Launch PhraseCounterApp.command` again. It should now show real data from djay Pro.
 
-Why this happens: macOS ties Accessibility permission to the app's exact signature, and a stale or half-granted entry can get stuck in a state where toggling it on/off in place doesn't actually take effect — removing the entry and letting the app re-request it from scratch clears that out reliably.
+macOS ties each permission to the app's exact signed identity. The source-build and release builders both use `com.yanchau.djay-phrase-tool`; switching to a differently signed copy can still require one fresh approval.
 
 ## What's read-only vs. what's stored locally
 
@@ -169,7 +175,7 @@ The *only* thing this tool ever writes is your own manual calibrations (if you u
 ## Known limitations
 
 - The auto-positioning that places each panel above its own deck at launch is a best-effort read of djay's own on-screen layout, not a guarantee — it can land a little off (particularly right after djay's own window is resized or moved), and it only runs once, at launch. Drag either panel to wherever you'd rather have it; it won't reposition itself again on its own.
-- djay's Accessibility tree is view-dependent — some fields (elapsed/remaining time in particular) briefly become unavailable when djay's own UI changes panels (e.g. expanding the library browser). The app caches the last known value to ride out most of these, but loading a *brand new* track while the library panel is already expanded has no prior value to fall back on, and the panel can get stuck on "not calibrated" for that deck. Fix: collapse and re-expand the library panel. If the app was actually *launched* while the library was already expanded (rather than expanded afterward), one collapse/re-expand doesn't always clear it on the first try — repeat it a couple more times if the counter is still stuck after the first attempt.
+- djay's Accessibility tree is view-dependent. Elapsed and remaining time can disappear when djay changes panels, especially with the library browser expanded. The app caches prior readings and can derive elapsed time when only remaining time is visible and the matching library entry is unambiguous. If duplicate entries share a title and artist, or if both fields are hidden before the first reading, collapse the library browser until elapsed time is exposed.
 - djay only exposes BPM to one decimal place in its UI, which limits the precision of anything derived from the *live* BPM reading over long time spans (this is why a "continuous phase offset between two synced decks" feature was tried and removed — it would have shown drift that doesn't actually exist in djay's own audio engine, which stays phase-locked internally at full precision).
 - The automatic structure/transition detection (break/drop/intro/outro boundaries) is a heuristic over djay's own *cached, low-resolution* waveform (~2–11 samples/second, not the real audio) — validated to high precision on some tracks, with real false positives/negatives on others. Your own cue points (read directly, ground truth) are shown alongside it, not as a replacement.
 - Two things were investigated and explicitly abandoned after real effort — documented in `docs/TECHNICAL.md` in case someone wants to pick them back up: decoding the musical key from djay's analysis blob (found a plausible field, couldn't find a consistent mapping across test tracks), and decoding per-cue-point custom colors (found the field that appears/disappears with custom colors, couldn't decode its value format).

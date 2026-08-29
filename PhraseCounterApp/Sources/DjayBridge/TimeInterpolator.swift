@@ -43,16 +43,21 @@ public struct TimeInterpolator {
     public mutating func update(
         elapsedTime: String?,
         remainingTime: String?,
+        knownDuration: Double? = nil,
         isPlaying: Bool,
         bpmPercent: String?
     ) {
-        let newElapsed = elapsedTime.flatMap { Self.parseTime($0) }
+        let parsedElapsed = elapsedTime.flatMap { Self.parseTime($0) }
         let newRemaining = remainingTime.flatMap { Self.parseTime($0) }
+        let derivedElapsed = knownDuration.flatMap { duration in
+            newRemaining.map { max(0, duration - $0) }
+        }
+        let newElapsed = parsedElapsed ?? derivedElapsed
 
-        // If a time field disappears (view change), clear it
-        if elapsedTime == nil { lastElapsedSeconds = nil }
+        // A remaining-only djay layout can still establish elapsed time
+        // once the library lookup supplies the track duration.
+        if elapsedTime == nil, derivedElapsed == nil { lastElapsedSeconds = nil }
         if remainingTime == nil { lastRemainingSeconds = nil }
-
         // What smooth extrapolation (baseline + any still-decaying
         // correction) currently predicts — captured before touching state
         // below.
