@@ -12,6 +12,7 @@ public struct DjayBeatgridInfo: Equatable {
     public let bpm: Double
     public let downbeatOffsetSeconds: Double
     public let source: String // "local" | "apple-music" | "spotify" | "soundcloud" | "unknown"
+    public let durationSeconds: Double?
     /// True if `downbeatOffsetSeconds` comes from a grid the DJ manually
     /// edited in djay Pro itself (Edit Grid), rather than djay's automatic
     /// beat-tracker analysis. Manual edits are more trustworthy — the
@@ -125,6 +126,8 @@ public final class DjayLibraryLookup {
     private let metadataDir: URL
     private var uuidToMetadataPath: [String: URL] = [:]
     private var indexBuilt = false
+    private var lastIndexAttemptAt: Date?
+    private let indexRefreshInterval: TimeInterval = 30
 
     public static var defaultDatabasePath: String {
         NSString(string: "~/Music/djay/djay Media Library.djayMediaLibrary/MediaLibrary.db")
@@ -147,40 +150,44 @@ public final class DjayLibraryLookup {
         self.metadataDir = metadataDir
     }
 
-    /// Whether djay's own analysis cache is actually readable — added
-    /// 2026-07-31 for a real, confirmed report (Algoriddim forum, user
-    /// "skymakai"): the panel stayed on "Searching djay's database…"
-    /// forever, with a track confirmed analyzed in djay itself (ruled out
-    /// by the user directly — tested both an iTunes track and one from
-    /// djay's own Collection), while a macOS permission popup ("would like
-    /// to access data from other apps" — the App Data protection,
-    /// `kTCCServiceSystemPolicyAppData`, gates exactly this directory,
-    /// which belongs to djay/Algoriddim, not this app) kept reappearing on
-    /// every launch. Every lookup method in this class (`lookup`,
-    /// `lookupStructure`, `lookupCuePoints`) already silently returns `nil`
-    /// on ANY failure — permission denied and "track genuinely not found"
-    /// were completely indistinguishable from the caller's side, which is
-    /// exactly what made this so hard to diagnose remotely. This is a
-    /// dedicated, separate check so `AppState` can tell the two apart and
-    /// show a message that's actually actionable instead of an infinite
-    /// "searching."
+    /// Whether djay's SQLite library and analysis cache are readable.
+    /// Lookup methods intentionally return `nil` for both "not found" and
+    /// read/decode failures, so callers use this separate check to turn
+    /// database permission, path, and schema failures into an actionable
+    /// status instead of an infinite "searching" state.
     public enum DataAccessStatus: Equatable {
-        /// The metadata directory itself is readable — doesn't guarantee
-        /// any SPECIFIC track will be found, only that the permission/path
-        /// problem this exists to catch isn't happening.
+        /// The database can be opened with its expected schema and the
+        /// metadata directory can be listed. A specific track may still be
+        /// absent or unanalyzed.
         case ok
-        /// Directory listing failed with a permission-shaped error
-        /// (`NSFileReadNoPermissionError`, or an underlying POSIX `EACCES`)
-        /// — the TCC "access data from other apps" case.
+        /// macOS denied either the SQLite database or metadata directory.
         case permissionDenied
-        /// Directory listing failed some other way (moved, deleted, djay
-        /// never installed/run) — a real problem, but not a permission fix.
+        /// The database/path/schema or metadata directory is unavailable.
         case unreadable
     }
 
     public func checkDataAccess() -> DataAccessStatus {
+        let files = FileManager.default
+        guard files.fileExists(atPath: databasePath) else { return .unreadable }
+        guard files.isReadableFile(atPath: databasePath) else { return .permissionDenied }
+
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(databasePath, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+            if let db { sqlite3_close(db) }
+            return .permissionDenied
+        }
+        defer { sqlite3_close(db) }
+
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "SELECT 1 FROM database2 LIMIT 1;", -1, &stmt, nil) == SQLITE_OK else {
+            return .unreadable
+        }
+        defer { sqlite3_finalize(stmt) }
+        let step = sqlite3_step(stmt)
+        guard step == SQLITE_ROW || step == SQLITE_DONE else { return .unreadable }
+
         do {
-            _ = try FileManager.default.contentsOfDirectory(at: metadataDir, includingPropertiesForKeys: nil)
+            _ = try files.contentsOfDirectory(at: metadataDir, includingPropertiesForKeys: nil)
             return .ok
         } catch let error as NSError {
             if error.domain == NSCocoaErrorDomain, error.code == NSFileReadNoPermissionError {
@@ -201,9 +208,14 @@ public final class DjayLibraryLookup {
     ///   which one is actually loaded instead of arbitrarily picking the
     ///   first FTS match.
     public func lookup(artist: String, title: String, durationHint: Double? = nil) -> DjayBeatgridInfo? {
-        let ranked = rankedCandidates(findCandidateUUIDs(title: title), artist: artist, durationHint: durationHint)
+        let candidates = findCandidateUUIDs(title: title)
+        let ranked = rankedCandidates(candidates, artist: artist, durationHint: durationHint)
+        let includeDuration = Self.shouldExposeDuration(
+            candidateCount: candidates.count,
+            durationHint: durationHint
+        )
         for uuid in ranked {
-            if let result = lookupBeatgrid(uuid: uuid) { return result }
+            if let result = lookupBeatgrid(uuid: uuid, includeDuration: includeDuration) { return result }
         }
         return nil
     }
@@ -213,6 +225,15 @@ public final class DjayLibraryLookup {
             == b.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 
+    static func durationSeconds(from info: [String: Any]?) -> Double? {
+        if let duration = info?["Duration"] as? Int { return Double(duration) }
+        return info?["Duration"] as? Double
+    }
+
+    static func shouldExposeDuration(candidateCount: Int, durationHint: Double?) -> Bool {
+        candidateCount == 1 || durationHint != nil
+    }
+
     /// Orders candidate uuids by: exact artist match first (if any exist),
     /// then by closeness of the cached track duration to `durationHint`
     /// (candidates missing a duration sort last). With no duration hint,
@@ -220,7 +241,7 @@ public final class DjayLibraryLookup {
     private func rankedCandidates(_ uuids: [String], artist: String, durationHint: Double?) -> [String] {
         let withInfo = uuids.map { uuid -> (uuid: String, artist: String?, duration: Double?) in
             let info = loadMetadataPlist(uuid: uuid)?["info"] as? [String: Any]
-            let duration = (info?["Duration"] as? Int).map(Double.init)
+            let duration = Self.durationSeconds(from: info)
             return (uuid, info?["Artist"] as? String, duration)
         }
         let artistMatches = withInfo.filter { artistsMatch($0.artist ?? "", artist) }
@@ -270,19 +291,28 @@ public final class DjayLibraryLookup {
 
     private func buildIndexIfNeeded() {
         guard !indexBuilt else { return }
-        indexBuilt = true
+        let now = Date()
+        if let lastIndexAttemptAt,
+           now.timeIntervalSince(lastIndexAttemptAt) < indexRefreshInterval {
+            return
+        }
+        lastIndexAttemptAt = now
+
         do {
             let shards = try FileManager.default.contentsOfDirectory(
                 at: metadataDir, includingPropertiesForKeys: nil
             )
+            var paths: [String: URL] = [:]
             for shard in shards {
                 guard let files = try? FileManager.default.contentsOfDirectory(
                     at: shard, includingPropertiesForKeys: nil
                 ) else { continue }
                 for file in files where file.pathExtension == "djayMetadata" {
-                    uuidToMetadataPath[file.deletingPathExtension().lastPathComponent] = file
+                    paths[file.deletingPathExtension().lastPathComponent] = file
                 }
             }
+            uuidToMetadataPath = paths
+            indexBuilt = true
         } catch {
             return
         }
@@ -292,6 +322,14 @@ public final class DjayLibraryLookup {
     /// the beatgrid lookup and the structure-analysis lookup below.
     private func loadMetadataPlist(uuid: String) -> [String: Any]? {
         buildIndexIfNeeded()
+        if uuidToMetadataPath[uuid] == nil,
+           indexBuilt,
+           Date().timeIntervalSince(lastIndexAttemptAt ?? .distantPast) >= indexRefreshInterval {
+            // djay may finish analysis after the first scan. Refresh at
+            // most once per interval, regardless of candidate count.
+            indexBuilt = false
+            buildIndexIfNeeded()
+        }
         guard let path = uuidToMetadataPath[uuid],
               let data = try? Data(contentsOf: path),
               let plist = try? PropertyListSerialization.propertyList(
@@ -301,7 +339,7 @@ public final class DjayLibraryLookup {
         return plist
     }
 
-    private func lookupBeatgrid(uuid: String) -> DjayBeatgridInfo? {
+    private func lookupBeatgrid(uuid: String, includeDuration: Bool) -> DjayBeatgridInfo? {
         guard let plist = loadMetadataPlist(uuid: uuid),
               let deepBeat = plist["deepBeatTrackerInfo"] as? [String: Any],
               let bpm = deepBeat["bpm"] as? Double,
@@ -337,7 +375,13 @@ public final class DjayLibraryLookup {
         let finalDownbeat = manualDownbeat ?? downbeat
         let isManual = manualDownbeat != nil
 
-        return DjayBeatgridInfo(bpm: bpm, downbeatOffsetSeconds: finalDownbeat, source: source, isManualGridEdit: isManual)
+        return DjayBeatgridInfo(
+            bpm: bpm,
+            downbeatOffsetSeconds: finalDownbeat,
+            source: source,
+            durationSeconds: includeDuration ? Self.durationSeconds(from: info) : nil,
+            isManualGridEdit: isManual
+        )
     }
 
     // MARK: - Manual grid-edit lookup (mediaItemUserData, TSAF format)

@@ -436,12 +436,21 @@ struct DeckPhraseView: View {
             .fixedSize(horizontal: true, vertical: false)
             .hoverTip(dataAccessStatus == .permissionDenied
                 ? L.t(
-                    "macOS a refusé l'accès aux données de djay (permission « accès aux données d'autres apps », différente de l'Accessibilité). Dans Terminal : tccutil reset SystemPolicyAppData com.yannick-djay-phrase-tool.phrasecounterapp puis relancer l'app.",
-                    "macOS denied access to djay's own data (the \"access data from other apps\" permission — different from Accessibility). In Terminal: tccutil reset SystemPolicyAppData com.yannick-djay-phrase-tool.phrasecounterapp then relaunch the app."
+                    "macOS a refusé l'accès aux données de djay (permission « accès aux données d'autres apps », différente de l'Accessibilité). Dans Terminal : tccutil reset SystemPolicyAppData com.yanchau.djay-phrase-tool puis relancer l'app.",
+                    "macOS denied access to djay's own data (the \"access data from other apps\" permission — different from Accessibility). In Terminal: tccutil reset SystemPolicyAppData com.yanchau.djay-phrase-tool then relaunch the app."
                 )
                 : L.t(
                     "Le dossier de données de djay est introuvable à l'emplacement attendu — djay est-il installé et a-t-il déjà analysé au moins une track ?",
                     "djay's data folder wasn't found where expected — is djay installed, and has it analyzed at least one track?"
+                ), scale: scale)
+        } else if elapsed == nil {
+            Text(L.t("Temps de lecture indisponible", "Track time unavailable"))
+                .font(f(Tokens.TypeSize.caption, weight: .semibold))
+                .foregroundStyle(Tokens.alert)
+                .fixedSize(horizontal: true, vertical: false)
+                .hoverTip(L.t(
+                    "Affiche le temps écoulé ou restant dans djay, puis replie le navigateur de bibliothèque si nécessaire.",
+                    "Show elapsed or remaining time in djay, then collapse the library browser if needed."
                 ), scale: scale)
         } else {
             HStack(spacing: s(6)) {

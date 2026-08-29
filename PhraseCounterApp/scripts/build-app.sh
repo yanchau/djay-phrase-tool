@@ -11,10 +11,10 @@
 # permission.
 #
 # Ce script construit un vrai bundle .app avec un CFBundleIdentifier FIXE,
-# puis le signe avec ce même identifiant à chaque fois (`codesign --sign -
-# --identifier <fixe>`) : tant qu'on relance CE script (pas `swift run`)
-# pour reconstruire, macOS voit la même identité d'une fois sur l'autre et
-# les autorisations déjà accordées survivent.
+# puis le signe avec ce même identifiant (`codesign --sign - --identifier
+# <fixe>`). Utiliser ce bundle évite de créer plusieurs identités TCC, mais
+# une nouvelle signature ad-hoc peut encore nécessiter de réactiver les
+# autorisations après une reconstruction.
 #
 # Usage : ./scripts/build-app.sh
 # Résultat : ./build/PhraseCounterApp.app (prêt à lancer/copier ailleurs)
@@ -22,7 +22,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-readonly BUNDLE_ID="com.yannick-djay-phrase-tool.phrasecounterapp"
+readonly BUNDLE_ID="com.yanchau.djay-phrase-tool"
 readonly APP_NAME="PhraseCounterApp"
 readonly BUILD_DIR="build"
 readonly APP_BUNDLE="$BUILD_DIR/$APP_NAME.app"

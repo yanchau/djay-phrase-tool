@@ -152,6 +152,16 @@ final class AppState: ObservableObject {
     private var lastKnownRemainingTime1: String?
     private var lastKnownElapsedTime2: String?
     private var lastKnownRemainingTime2: String?
+    /// Duration from djay's analysis cache. This lets remaining-only deck
+    /// layouts recover elapsed time as `duration - remaining`.
+    private var analyzedDuration1: Double?
+    private var analyzedDuration2: Double?
+    /// Invalidates an in-flight automatic lookup when the DJ calibrates
+    /// manually before that lookup completes.
+    private var manualCalibrationGeneration1 = 0
+    private var manualCalibrationGeneration2 = 0
+    private var nextLookupRetry1: Date?
+    private var nextLookupRetry2: Date?
     private let store: DownbeatOffsetStore
     private let libraryLookup = DjayLibraryLookup()
     private let lookupQueue = DispatchQueue(label: "djay-library-lookup", qos: .utility)
@@ -172,6 +182,7 @@ final class AppState: ObservableObject {
                 let d1 = getDeckInfo(app: element, deckNumber: 1)
                 let d2 = getDeckInfo(app: element, deckNumber: 2)
                 DispatchQueue.main.async { self?.handleAXPoll(deck1: d1, deck2: d2) }
+                Thread.sleep(forTimeInterval: 0.125)
             }
         }
 
@@ -222,10 +233,14 @@ final class AppState: ObservableObject {
         if let e = d2.elapsedTime { lastKnownElapsedTime2 = e }
         if let r = d2.remainingTime { lastKnownRemainingTime2 = r }
 
-        interp1.update(elapsedTime: elapsedTime1, remainingTime: remainingTime1,
-                        isPlaying: d1.isPlaying, bpmPercent: d1.bpmPercent)
-        interp2.update(elapsedTime: elapsedTime2, remainingTime: remainingTime2,
-                        isPlaying: d2.isPlaying, bpmPercent: d2.bpmPercent)
+        interp1.update(
+            elapsedTime: elapsedTime1, remainingTime: remainingTime1,
+            knownDuration: analyzedDuration1, isPlaying: d1.isPlaying, bpmPercent: d1.bpmPercent
+        )
+        interp2.update(
+            elapsedTime: elapsedTime2, remainingTime: remainingTime2,
+            knownDuration: analyzedDuration2, isPlaying: d2.isPlaying, bpmPercent: d2.bpmPercent
+        )
 
         if let bpm = PhraseClock.parseBPM(d1.bpm) {
             lastKnownTempo1 = (bpm, PhraseClock.parsePercent(d1.bpmPercent))
@@ -268,9 +283,9 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// Only reacts to genuine, non-nil title/artist changes — a transient
-    /// AX-read miss here would otherwise silently discard a live calibrated
-    /// downbeat mid-track.
+    /// Reacts to genuine title/artist changes and retries a failed lookup
+    /// after a short delay. Transient nil AX reads still preserve the live
+    /// calibration because they never enter this method.
     ///
     /// Calibration priority: manual calibration (this exact artist+title
     /// previously tuned with ⌃⌥1/⌃⌥2) always wins, since it's an explicit
@@ -293,29 +308,43 @@ final class AppState: ObservableObject {
         // call (already typed as non-optional `artist: String`) proceed
         // as it would for any other track.
         guard let title = info.title else { return }
-        let artist = info.artist ?? ""
         let prevTitle = deck == 1 ? previousTitle1 : previousTitle2
         let prevArtist = deck == 1 ? previousArtist1 : previousArtist2
-        guard title != prevTitle || artist != prevArtist else { return }
+        // Preserve the last artist when AX briefly hides only that field.
+        // A genuinely new artistless title still starts with an empty value.
+        let artist = info.artist ?? (title == prevTitle ? (prevArtist ?? "") : "")
+        let trackChanged = title != prevTitle || artist != prevArtist
+        let retryAt = deck == 1 ? nextLookupRetry1 : nextLookupRetry2
+        let retryDue = !trackChanged && retryAt.map { Date() >= $0 } == true
+        guard trackChanged || retryDue else { return }
 
         if deck == 1 {
-            previousTitle1 = title; previousArtist1 = artist
-            lastKnownTempo1 = nil; lastKnownElapsedTime1 = nil; lastKnownRemainingTime1 = nil
+            nextLookupRetry1 = nil
         } else {
-            previousTitle2 = title; previousArtist2 = artist
-            lastKnownTempo2 = nil; lastKnownElapsedTime2 = nil; lastKnownRemainingTime2 = nil
+            nextLookupRetry2 = nil
+        }
+
+        if trackChanged {
+            if deck == 1 {
+                previousTitle1 = title; previousArtist1 = artist
+                lastKnownTempo1 = nil; lastKnownElapsedTime1 = nil; lastKnownRemainingTime1 = nil
+                analyzedDuration1 = nil
+            } else {
+                previousTitle2 = title; previousArtist2 = artist
+                lastKnownTempo2 = nil; lastKnownElapsedTime2 = nil; lastKnownRemainingTime2 = nil
+                analyzedDuration2 = nil
+            }
         }
 
         // Duration disambiguates same-title+artist tracks that exist in
-        // djay under several identities (e.g. a local file AND an Apple
-        // Music version — see DjayBridge "Découvertes — intégration Swift
-        // du Volet 3"). Best-effort: nil if djay's current view doesn't
-        // expose both time labels right now, in which case lookups just
-        // fall back to their pre-existing "first match" behavior.
+        // djay under several identities. Best-effort: nil when the current
+        // view does not expose both time labels.
         let durationHint = Self.durationHint(from: info)
 
-        fetchStructure(deck: deck, title: title, artist: artist, durationHint: durationHint)
-        fetchCuePoints(deck: deck, title: title, artist: artist, durationHint: durationHint)
+        if trackChanged {
+            fetchStructure(deck: deck, title: title, artist: artist, durationHint: durationHint)
+            fetchCuePoints(deck: deck, title: title, artist: artist, durationHint: durationHint)
+        }
 
         if let entry = store.lookup(artist: artist, title: title) {
             apply(deck: deck, offset: entry.elapsedSecondsAtDownbeat,
@@ -324,6 +353,9 @@ final class AppState: ObservableObject {
         }
 
         apply(deck: deck, offset: nil, beatsPerPhrase: nil, source: nil)
+        let manualCalibrationGeneration = deck == 1
+            ? manualCalibrationGeneration1
+            : manualCalibrationGeneration2
         lookupQueue.async { [weak self] in
             let result = self?.libraryLookup.lookup(artist: artist, title: title, durationHint: durationHint)
             // Checked alongside the lookup itself (not once at startup):
@@ -341,29 +373,46 @@ final class AppState: ObservableObject {
                 // The deck may have moved on to a different track while the
                 // (disk-bound) lookup was running — don't apply a stale result.
                 //
-                // `currentInfo.artist ?? ""`, not a bare `currentInfo.artist`
-                // (2026-08-01, same real report as the artist-required fix
-                // above): `artist` here is always a non-optional `String`
-                // (defaulted to `""` when `info.artist` was `nil`), but
-                // `currentInfo.artist` is still `String?` — for a track with
-                // no artist tag, comparing `nil == ""` is always false in
-                // Swift, so this guard silently discarded every successful
-                // lookup for exactly the tracks the fix above was meant to
-                // unblock. Confirmed via direct database query (Python) that
-                // the actual `DjayLibraryLookup.lookup` call succeeds for
-                // these tracks — the result just never survived this check.
+                // Preserve the captured artist when AX temporarily hides the
+                // artist field, while normalizing genuinely artistless tracks
+                // to the same empty string used by the lookup.
                 let currentInfo = deck == 1 ? self.deck1Info : self.deck2Info
-                guard currentInfo.title == title, (currentInfo.artist ?? "") == artist else {
+                let currentArtist = currentInfo.artist
+                    ?? (currentInfo.title == title ? artist : "")
+                guard currentInfo.title == title, currentArtist == artist else {
                     return
                 }
+                let currentManualGeneration = deck == 1
+                    ? self.manualCalibrationGeneration1
+                    : self.manualCalibrationGeneration2
+                guard currentManualGeneration == manualCalibrationGeneration else { return }
                 guard let result else {
+                    let retryAt = Date().addingTimeInterval(5)
+                    if deck == 1 {
+                        self.nextLookupRetry1 = retryAt
+                    } else {
+                        self.nextLookupRetry2 = retryAt
+                    }
                     return
+                }
+                if deck == 1 {
+                    self.analyzedDuration1 = result.durationSeconds
+                } else {
+                    self.analyzedDuration2 = result.durationSeconds
                 }
                 let origin = result.isManualGridEdit ? L.t("djay, grille corrigée", "djay, corrected grid") : L.t("djay, auto-détecté", "djay, auto-detected")
                 self.apply(
                     deck: deck, offset: result.downbeatOffsetSeconds, beatsPerPhrase: nil,
                     source: "\(origin) (\(result.source), \(String(format: "%.1f", result.bpm)) BPM)"
                 )
+                if !trackChanged {
+                    self.fetchStructure(
+                        deck: deck, title: title, artist: artist, durationHint: durationHint
+                    )
+                    self.fetchCuePoints(
+                        deck: deck, title: title, artist: artist, durationHint: durationHint
+                    )
+                }
             }
         }
     }
@@ -388,12 +437,10 @@ final class AppState: ObservableObject {
             let result = self?.libraryLookup.lookupStructure(artist: artist, title: title, durationHint: durationHint)
             DispatchQueue.main.async {
                 guard let self else { return }
-                // `currentInfo.artist ?? ""` — see `handleTrackChange`'s
-                // completion handler for why a bare `currentInfo.artist`
-                // comparison silently discards results for artist-less
-                // tracks.
                 let currentInfo = deck == 1 ? self.deck1Info : self.deck2Info
-                guard currentInfo.title == title, (currentInfo.artist ?? "") == artist else { return }
+                let currentArtist = currentInfo.artist
+                    ?? (currentInfo.title == title ? artist : "")
+                guard currentInfo.title == title, currentArtist == artist else { return }
                 if deck == 1 { self.deck1StructureInfo = result } else { self.deck2StructureInfo = result }
             }
         }
@@ -408,12 +455,10 @@ final class AppState: ObservableObject {
             let result = self?.libraryLookup.lookupCuePoints(artist: artist, title: title, durationHint: durationHint)
             DispatchQueue.main.async {
                 guard let self else { return }
-                // `currentInfo.artist ?? ""` — see `handleTrackChange`'s
-                // completion handler for why a bare `currentInfo.artist`
-                // comparison silently discards results for artist-less
-                // tracks.
                 let currentInfo = deck == 1 ? self.deck1Info : self.deck2Info
-                guard currentInfo.title == title, (currentInfo.artist ?? "") == artist else { return }
+                let currentArtist = currentInfo.artist
+                    ?? (currentInfo.title == title ? artist : "")
+                guard currentInfo.title == title, currentArtist == artist else { return }
                 if deck == 1 { self.deck1CuePoints = result ?? [] } else { self.deck2CuePoints = result ?? [] }
             }
         }
@@ -578,6 +623,11 @@ final class AppState: ObservableObject {
     func calibrateDownbeat(deck: Int) {
         let elapsed = deck == 1 ? interp1.interpolatedElapsed() : interp2.interpolatedElapsed()
         guard let e = elapsed else { return }
+        if deck == 1 {
+            manualCalibrationGeneration1 += 1
+        } else {
+            manualCalibrationGeneration2 += 1
+        }
 
         if deck == 1 { phraseClock1.downbeatOffsetSeconds = e; deck1CalibrationSource = L.t("manuel", "manual") }
         else { phraseClock2.downbeatOffsetSeconds = e; deck2CalibrationSource = L.t("manuel", "manual") }
